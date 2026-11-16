@@ -143,7 +143,9 @@ main { padding: 16px; }
 	border-bottom: 1px solid transparent;
 }
 body.scrolled .pagehead:has(.pageactions) { border-bottom-color: var(--gray-300); }
-.pageactions { display: flex; gap: 8px; align-items: center; }
+/* The buttons sit level with the middle of the title and byline, so that pinned
+   they have as much room above them in the band as below. */
+.pageactions { display: flex; gap: 8px; align-items: center; align-self: center; }
 
 .byline { color: var(--gray-700); margin-top: 3px; }
 .empty, .note { color: var(--gray-700); padding: 12px 0; }
