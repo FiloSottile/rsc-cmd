@@ -2555,3 +2555,23 @@ func TestCommentsTabsEmptyStates(t *testing.T) {
 		t.Error("resolved tab shows its placeholder despite having a thread")
 	}
 }
+
+// TestBodyHTML checks that a comment is shown as written except for its
+// fenced code blocks, and that nothing in either is taken for markup.
+func TestBodyHTML(t *testing.T) {
+	for _, tt := range []struct{ body, want string }{
+		{"plain <b>text</b>\n", "plain &lt;b&gt;text&lt;/b&gt;"},
+		{"```\nif a < b {\n\treturn\n}\n```\nwhy?\n", "<pre>if a &lt; b {\n\treturn\n}</pre>why?"},
+		{"see\n\n```go\nx := 1\n```\n\nand\n", "see\n<pre>x := 1</pre>\nand"},
+		// A longer fence encloses a shorter one.
+		{"````\n```\n````\n", "<pre>```</pre>"},
+		// An open fence runs to the end.
+		{"a\n```\nb\n", "a<pre>b</pre>"},
+		// Backticks in running text are not a fence.
+		{"use ```x``` here\n```not a fence```\n", "use ```x``` here\n```not a fence```"},
+	} {
+		if got := string(bodyHTML(tt.body)); got != tt.want {
+			t.Errorf("bodyHTML(%q) = %q, want %q", tt.body, got, tt.want)
+		}
+	}
+}

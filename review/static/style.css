@@ -659,6 +659,17 @@ tr.threadrow td.threadcell {
 .comment .author { font-weight: 500; }
 .comment .when { color: var(--gray-500); font-size: 11px; }
 .comment .body { white-space: pre-wrap; word-break: break-word; }
+.comment .body pre {
+	margin: 4px 0;
+	padding: 4px 8px;
+	background: var(--gray-50);
+	border: var(--border);
+	border-radius: 4px;
+	font-family: var(--mono);
+	font-size: 12px;
+	white-space: pre;
+	overflow-x: auto;
+}
 
 /* Agent replies are visually distinct from the reviewer's own comments,
  * which is the point of tagging them. */

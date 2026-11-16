@@ -447,6 +447,13 @@ The keyboard shortcuts are Gerrit's, so muscle memory carries over. Press
 move between diff chunks, N and P between comment threads, c writes a
 comment, and ⌘-Enter saves it. G grabs a snapshot.
 
+With text selected in a diff, c puts the comment on the last line of the
+selection and starts it with the selected code quoted as a Markdown fenced
+block, which comments show as code. The quote is taken from one side of a
+side-by-side diff, the one the selection starts in, even though dragging
+across lines highlights both. This works in the diffs shown inline on the
+change page too.
+
 Both n and p bring the chunk they land on up to about ten lines below the
 top of the window, so that what follows it is on screen: a chunk read with
 its consequences off the bottom edge is half a chunk. Near the end of a

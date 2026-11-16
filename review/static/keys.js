@@ -339,6 +339,8 @@
 		},
 
 		newComment() {
+			if (commentOnSelection()) return;
+			if (page !== "diff") return;
 			const row = currentRow() || setCursor(0);
 			if (!row) return;
 			const cells = row.querySelectorAll("td.num");
@@ -457,6 +459,79 @@
 
 		diffBaseAgainstLatest() { withParams({ base: null, s: view.latest }); },
 	};
+
+	// selectedCode finds the lines of a diff that the text selection
+	// covers. It reads them from one side only: dragging down a
+	// side-by-side diff selects both panes, and a quote of the two
+	// interleaved is no use. The side is the pane the selection starts in.
+	// The result is the selected text and the last row it came from, which
+	// is where a comment about it belongs; null means no code is selected.
+	function selectedCode() {
+		const sel = window.getSelection();
+		if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+		const range = sel.getRangeAt(0);
+		const cellOf = (n) => {
+			const el = n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
+			return el ? el.closest("td.code") : null;
+		};
+		const cell = cellOf(range.startContainer) || cellOf(range.endContainer);
+		let pane = side === "old" ? 0 : 1;
+		if (cell) pane = Array.from(cell.parentElement.querySelectorAll(":scope > td.code")).indexOf(cell);
+
+		const lines = [];
+		for (const row of document.querySelectorAll("tr.diffrow")) {
+			if (!range.intersectsNode(row)) continue;
+			const cells = row.querySelectorAll(":scope > td.code");
+			const nums = row.querySelectorAll(":scope > td.num");
+			// A unified diff has one pane, holding both sides.
+			const p = cells.length > 1 ? pane : 0;
+			// The blank half of an added or deleted line is not a line.
+			if (cells.length > 1 && (p === 0 ? row.dataset.l : row.dataset.r) === "0") continue;
+			const text = cells[p] && cells[p].querySelector(".text");
+			if (!text) continue;
+			const r = document.createRange();
+			r.selectNodeContents(text);
+			if (range.compareBoundaryPoints(Range.START_TO_START, r) > 0) r.setStart(range.startContainer, range.startOffset);
+			if (range.compareBoundaryPoints(Range.END_TO_END, r) < 0) r.setEnd(range.endContainer, range.endOffset);
+			lines.push({ row, text: r.toString(), button: nums[p] && nums[p].querySelector("button.linenum") });
+		}
+		// A selection reaches into the rows at its ends without always
+		// taking any text from them: a triple click runs to the start of
+		// the next line.
+		while (lines.length > 0 && lines[0].text === "") lines.shift();
+		while (lines.length > 0 && lines[lines.length - 1].text === "") lines.pop();
+		if (lines.length === 0) return null;
+		return { text: lines.map((l) => l.text).join("\n"), last: lines[lines.length - 1] };
+	}
+
+	// commentOnSelection opens a comment on the last selected line of a
+	// diff, starting it with the selected code as a fenced block, and
+	// reports whether there was a selection to do that with.
+	function commentOnSelection() {
+		const code = selectedCode();
+		if (!code) return false;
+		const { row, button } = code.last;
+		if (!button) return false;
+		const i = rows().indexOf(row);
+		if (i >= 0) setCursor(i, false);
+		// The fence has to be longer than any run of backticks it encloses.
+		let fence = "```";
+		for (const run of code.text.match(/`+/g) || []) {
+			if (run.length >= fence.length) fence = "`".repeat(run.length + 1);
+		}
+		const body = fence + "\n" + code.text + "\n" + fence + "\n";
+		// The form arrives as the row after this one.
+		row.addEventListener("htmx:afterSwap", function () {
+			const form = row.nextElementSibling;
+			const ta = form && form.querySelector("form.commentform textarea");
+			if (!ta) return;
+			ta.value = body;
+			ta.rows = Math.min(body.split("\n").length + 1, 20);
+			ta.setSelectionRange(body.length, body.length);
+		}, { once: true });
+		button.click();
+		return true;
+	}
 
 	// setExpandLabel keeps the button naming what pressing it would do.
 	function setExpandLabel(expanded) {

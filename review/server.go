@@ -35,6 +35,7 @@ var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
 	"keySections":   func() []keySection { return keyHelp },
 	"keyMap":        func() template.JS { return template.JS(keyMapJSON()) },
 	"kbd":           kbdHTML,
+	"body":          bodyHTML,
 	"threadArg":     threadArg,
 	"reviewedArg":   reviewedArg,
 	"snapshotArg":   snapshotReviewedArg,
@@ -2063,6 +2064,53 @@ func (s *server) lgtm(w http.ResponseWriter, req *http.Request, r *Review) error
 		w.Header().Set("HX-Refresh", "true")
 	}
 	return tmpl.ExecuteTemplate(w, "lgtmbutton", lgtmArg(r.Name, id, on))
+}
+
+// bodyHTML renders the text of a comment. It is plain text, shown as
+// written, except that a Markdown fenced code block is set as code: that
+// is how c in the web interface quotes the lines selected in a diff. A
+// fence left open runs to the end of the comment.
+func bodyHTML(body string) template.HTML {
+	var b strings.Builder
+	var text []string // lines of plain text not yet written
+	writeText := func() {
+		b.WriteString(template.HTMLEscapeString(strings.Join(text, "\n")))
+		text = text[:0]
+	}
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		fence := fenceOf(lines[i])
+		if fence == "" {
+			text = append(text, lines[i])
+			continue
+		}
+		writeText()
+		var code []string
+		for i++; i < len(lines); i++ {
+			if end := fenceOf(lines[i]); len(end) >= len(fence) && strings.TrimSpace(lines[i]) == end {
+				break
+			}
+			code = append(code, lines[i])
+		}
+		b.WriteString("<pre>" + template.HTMLEscapeString(strings.Join(code, "\n")) + "</pre>")
+	}
+	writeText()
+	return template.HTML(b.String())
+}
+
+// fenceOf returns the run of three or more backticks that line starts
+// with, if it is a Markdown code fence: indented at most three spaces,
+// with at most a language name after the backticks.
+func fenceOf(line string) string {
+	s := strings.TrimLeft(line, " ")
+	if len(line)-len(s) > 3 {
+		return ""
+	}
+	n := len(s) - len(strings.TrimLeft(s, "`"))
+	if n < 3 || strings.ContainsAny(strings.TrimSpace(s[n:]), "` \t") {
+		return ""
+	}
+	return s[:n]
 }
 
 // lineHTML renders one line of a diff, marking the byte ranges that changed
