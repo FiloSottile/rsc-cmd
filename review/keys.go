@@ -77,6 +77,7 @@ var keyHelp = []keySection{{
 		{Keys: []string{"i"}, Action: "toggleInlineDiff", Text: "Show/hide selected inline diff"},
 		{Keys: []string{"I"}, Action: "toggleAllInlineDiffs", Text: "Show/hide all inline diffs"},
 		{Keys: []string{"c"}, Action: "newComment", Text: "Draft new comment quoting the selected code"},
+		{Keys: []string{"Mod+Enter", "Mod+s"}, Action: "saveComment", Text: "Save comment"},
 		{Keys: []string{"r"}, Action: "toggleReviewed", Text: "Toggle review flag on selected file"},
 		{Keys: []string{"]"}, Action: "openFirstFile", Text: "Go to first file"},
 		{Keys: []string{"["}, Action: "openLastFile", Text: "Go to last file"},
