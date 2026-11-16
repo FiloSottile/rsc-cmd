@@ -292,8 +292,10 @@
 					if (shown && shown.classList.contains("inlinerow")) return;
 					const tr = document.createElement("tr");
 					tr.className = "inlinerow";
-					tr.innerHTML = '<td colspan="4"></td>';
-					tr.firstChild.innerHTML = html;
+					const td = document.createElement("td");
+					td.colSpan = row.cells.length;
+					td.innerHTML = html;
+					tr.append(td);
 					row.after(tr);
 					if (window.htmx) htmx.process(tr);
 					setExpandLabel(true);
