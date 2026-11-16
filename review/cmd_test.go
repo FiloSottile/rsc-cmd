@@ -292,6 +292,65 @@ func TestCommentsOldestCommitFirst(t *testing.T) {
 	}
 }
 
+// TestCommentsLeavesOutOtherBranches checks that the comments listed are
+// the ones on what is checked out. A thread on another branch is still in
+// the database, and listing it would send whoever is addressing comments
+// off to code that is not in front of them.
+func TestCommentsLeavesOutOtherBranches(t *testing.T) {
+	r, dir := inRepo(t)
+
+	commit := func(key string) {
+		t.Helper()
+		write(t, dir, key+".go", "package p\n\nfunc "+key+"() {}\n")
+		do(t, dir, "git", "add", ".")
+		do(t, dir, "git", "commit", "-q", "-m", "p: add "+key+"\n\nChange-Id: "+key+"\n")
+		c, err := r.Change(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snaps, err := r.EnsureSnapshot(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.DB.AddThread(snaps[0].ID, key+".go", "new", 3, "func "+key, &Comment{
+			Author: "rsc", Body: "remark on " + key,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A base with two branches on it, the second of them checked out.
+	commit("Ibase")
+	do(t, dir, "git", "checkout", "-q", "-b", "side")
+	commit("Iside")
+	do(t, dir, "git", "checkout", "-q", "-")
+	commit("Itop")
+
+	out := captureOut(t)
+	cmdComments(cli())
+	got := out.String()
+	for _, want := range []string{"remark on Ibase", "remark on Itop"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("comments missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "remark on Iside") {
+		t.Errorf("comments include a thread on a branch that is not checked out:\n%s", got)
+	}
+
+	// Checking the branch out is what brings its comments back.
+	do(t, dir, "git", "checkout", "-q", "side")
+	out.Reset()
+	cmdComments(cli())
+	got = out.String()
+	if !strings.Contains(got, "remark on Iside") || !strings.Contains(got, "remark on Ibase") {
+		t.Errorf("comments on the branch now checked out are missing:\n%s", got)
+	}
+	if strings.Contains(got, "remark on Itop") {
+		t.Errorf("comments include a thread on the branch just left:\n%s", got)
+	}
+}
+
 func TestParseFileLine(t *testing.T) {
 	tests := []struct {
 		arg  string

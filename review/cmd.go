@@ -98,7 +98,7 @@ func currentLines(r *Review, t *Thread, snap *Snapshot) []string {
 		}
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(r.Root(), t.File))
+	data, err := os.ReadFile(filepath.Join(r.Repo.WorkDir(), t.File))
 	if err != nil {
 		return nil
 	}
@@ -177,6 +177,22 @@ func cmdComments(args []string) {
 		log.Fatal(err)
 	}
 
+	// With no change named, the comments wanted are the ones about the
+	// code at hand: the current change and what it is built on. A comment
+	// on some other branch is about code that is not checked out, and an
+	// agent told to address the comments would go and rewrite it.
+	var stack map[string]bool
+	if f.NArg() == 0 {
+		changes, err := r.Repo.Stack()
+		if err != nil {
+			log.Fatal(err)
+		}
+		stack = map[string]bool{}
+		for _, c := range changes {
+			stack[c.Key] = true
+		}
+	}
+
 	snaps := map[int64]*Snapshot{}
 	var keep []*threadView
 	for _, t := range threads {
@@ -206,7 +222,11 @@ func cmdComments(args []string) {
 			}
 			snaps[t.SnapshotID] = s
 		}
-		keep = append(keep, view(r, t, snaps[t.SnapshotID], *ctx))
+		snap := snaps[t.SnapshotID]
+		if stack != nil && (snap == nil || !stack[snap.Key]) {
+			continue
+		}
+		keep = append(keep, view(r, t, snap, *ctx))
 	}
 
 	sortByStack(r, keep)

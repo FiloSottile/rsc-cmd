@@ -20,12 +20,17 @@ import (
 
 // A Lab holds all the state for a benchmark evaluation.
 type Lab struct {
-	Commits    []string // -commit
-	Hosts      []string // -host
-	Reps       int      // -reps
-	Pkg        string   // -pkg
-	ForceRun   bool     // -a
-	RandLayout bool     // -randlayout
+	Commits       []string // -commit
+	Hosts         []string // -host
+	Revisions     string   // -revisions (jj revset)
+	Chain         bool     // -chain
+	Reps          int      // -reps
+	Pkg           string   // -pkg
+	ForceRun      bool     // -a
+	RandLayout    bool     // -randlayout
+	RebuildStdlib bool     // -rebuild-stdlib
+
+	commitSet bool // true when -commit was explicitly passed
 
 	TestBench     string // -bench (for test binary -test.bench)
 	TestBenchtime string // -benchtime (for test binary -test.benchtime)
@@ -41,6 +46,12 @@ type Lab struct {
 
 	gomote *gomoter  // gomote access
 	report *reporter // status updates
+
+	root     string            // repository root
+	gitDir   string            // "git -C" target in jj workspaces without .git
+	stdlib   bool              // whether root is the Go standard library
+	goCmd    string            // path to go binary to use
+	testdata map[string]string // commit → testdata tarball path
 
 	hosts    []*host
 	machines []*machine
@@ -100,19 +111,28 @@ func (l *Lab) Init(flags *flag.FlagSet) {
 		TestBenchtime: "500ms",
 		TestCount:     5,
 		TestRun:       ".",
+		RebuildStdlib: true,
 		exec:          new(localExec),
 		log:           log.Default(),
 		fs:            new(localFS),
 		gomote:        new(gomoter),
 		report:        new(reporter),
+		goCmd:         "go",
 	}
 	if flags != nil {
-		flags.Var((*flagStrings)(&l.Commits), "commit", "benchmark commits in `list`")
+		flags.Func("commit", "benchmark commits in `list` (default HEAD^,HEAD)", func(s string) error {
+			l.Commits = strings.Split(s, ",")
+			l.commitSet = true
+			return nil
+		})
 		flags.Var((*flagStrings)(&l.Hosts), "host", "run benchmarks on hosts in `list`")
+		flags.StringVar(&l.Revisions, "revisions", "", "jj `revset` to benchmark (mutually exclusive with -commit)")
+		flags.BoolVar(&l.Chain, "chain", false, "compare each commit to the previous commit instead of the first")
 		flags.IntVar(&l.Reps, "reps", l.Reps, "run the benchmark program at each commit `R` times")
 		flags.StringVar(&l.Pkg, "pkg", "", "benchmark the package at the import `path`")
 		flags.BoolVar(&l.ForceRun, "a", false, "force rerun of all tests and benchmarks")
 		flags.BoolVar(&l.RandLayout, "randlayout", l.RandLayout, "build a separate binary per rep, each with a different linker layout")
+		flags.BoolVar(&l.RebuildStdlib, "rebuild-stdlib", l.RebuildStdlib, "rebuild the Go toolchain at each commit when benchmarking the standard library")
 		flags.StringVar(&l.TestBench, "bench", l.TestBench, "run benchmarks with -bench=`pattern`")
 		flags.StringVar(&l.TestBenchtime, "benchtime", l.TestBenchtime, "run benchmarks with -benchtime=`d`")
 		flags.IntVar(&l.TestCPU, "cpu", l.TestCPU, "run benchmarks with -cpu=`n`")
@@ -123,7 +143,10 @@ func (l *Lab) Init(flags *flag.FlagSet) {
 
 func (l *Lab) Run() error {
 	steps := []func() error{
+		l.gitDetect,
 		l.gitResolve,
+		l.detectStdlib,
+		l.setupDir,
 		l.scanHosts,
 		l.build,
 		l.runAll,
@@ -138,6 +161,17 @@ func (l *Lab) Run() error {
 
 func (l *Lab) Stats() string {
 	return l.report.stats
+}
+
+// setupDir creates the .benchlab directory, which holds worktrees,
+// built binaries, cached results, and benchmark output.
+// It must run before scanHosts, which caches host details there.
+func (l *Lab) setupDir() error {
+	// Using mkdir instead of os.MkdirAll for easier replacement in tests.
+	if _, err := l.runLocal(0, "mkdir", "-p", ".benchlab"); err != nil {
+		return err
+	}
+	return l.fs.WriteFile(".benchlab/.gitignore", []byte("*\n"), 0666)
 }
 
 type localFS struct{}

@@ -54,6 +54,9 @@
 	--font: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 	--mono: "Roboto Mono", "SF Mono", Menlo, Consolas, monospace;
 	--border: 1px solid var(--gray-300);
+
+	/* How tall the top bar is, for what is pinned beneath it. */
+	--topbar-height: 42px;
 }
 
 * { box-sizing: border-box; }
@@ -79,6 +82,8 @@ h3 { font-size: 13px; font-weight: 500; margin: 0 0 6px; color: var(--gray-700);
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	box-sizing: border-box;
+	height: var(--topbar-height);
 	padding: 8px 16px;
 	border-bottom: var(--border);
 	background: var(--gray-50);
@@ -105,6 +110,11 @@ h3 { font-size: 13px; font-weight: 500; margin: 0 0 6px; color: var(--gray-700);
 	padding: 3px 9px;
 	font-family: var(--font);
 }
+.linkish[aria-pressed="true"] {
+	background: var(--blue-50);
+	border-color: var(--blue-700);
+	color: var(--blue-700);
+}
 
 /* ---- page furniture ---- */
 
@@ -117,7 +127,26 @@ main { padding: 16px; }
 	gap: 16px;
 	margin-bottom: 12px;
 }
-.pageactions { display: flex; gap: 8px; align-items: center; }
+/* A page head with buttons in it stays pinned under the top bar, so that
+   publishing or approving is never a scroll back to the top away. It
+   reaches out over the padding of the page to make a band the whole width
+   of the window, which is what the text scrolling under it needs. Half of
+   its top padding slides under the top bar before it stops: the gap that
+   sets a heading off from the bar is more than a pinned band wants. */
+.pagehead:has(.pageactions) {
+	position: sticky;
+	top: calc(var(--topbar-height) - 8px);
+	z-index: 9;
+	margin: -16px -16px 3px;
+	padding: 16px 16px 8px;
+	background: #fff;
+	border-bottom: 1px solid transparent;
+}
+body.scrolled .pagehead:has(.pageactions) { border-bottom-color: var(--gray-300); }
+/* The buttons sit level with the middle of the title and byline, so that pinned
+   they have as much room above them in the band as below. */
+.pageactions { display: flex; gap: 8px; align-items: center; align-self: center; }
+
 .byline { color: var(--gray-700); margin-top: 3px; }
 .empty, .note { color: var(--gray-700); padding: 12px 0; }
 .note {
@@ -145,6 +174,15 @@ button.primary {
 	border-color: var(--gerrit-blue-light);
 }
 button.primary:hover { background: #0d47a1; }
+/* The Snapshot button of a change that has moved on since its newest
+ * snapshot, whose diffs are no longer of the commit the rest of the page
+ * describes. */
+button.behind {
+	background: var(--red-700);
+	color: #fff;
+	border-color: var(--red-700);
+}
+button.behind:hover { background: #a50e0e; }
 /* A button whose form is posting: it says what it is doing, and says that
  * it is still doing it. */
 button.busy, button.busy:hover {
@@ -199,8 +237,28 @@ table.changelist > tbody > tr > td, table.filelist > tbody > tr > td {
 	border-bottom: var(--border);
 	vertical-align: top;
 }
+/* A file row mixes fonts and sizes, from the monospace status letter to the
+   counts' chips, whose text only lines up when the cells share a baseline. */
+table.filelist > tbody > tr.item > td { vertical-align: baseline; }
+/* The row of a file whose diff is open inline stays pinned under the page
+   head for as long as the diff is on screen, so that the name of the file
+   being read and the button that marks it reviewed are always there. The
+   cells are pinned rather than the row, and draw their own rule, because
+   the borders of a collapsed table stay behind when a row is pinned.
+   A pinned cell would stay put to the end of the table, so the script
+   lowers --pin-top to carry the row off with the last of its diff. */
+tr.filerow > td { background: #fff; }
+table.filelist > tbody > tr.filerow:has(+ tr.inlinerow) > td {
+	position: sticky;
+	top: var(--pin-top, var(--pinned-height, 0px));
+	z-index: 8;
+	box-shadow: inset 0 -1px 0 var(--gray-300);
+}
 tr.item.cursor > td { background: var(--blue-50); }
 tr.item.cursor > td:first-child { box-shadow: inset 3px 0 0 var(--focused-line-outline-color); }
+table.filelist > tbody > tr.filerow.cursor:has(+ tr.inlinerow) > td:first-child {
+	box-shadow: inset 3px 0 0 var(--focused-line-outline-color), inset 0 -1px 0 var(--gray-300);
+}
 tr.item:hover > td { background: var(--gray-50); }
 .changelist .subject a, .filelist .name a { color: var(--gray-900); font-weight: 500; }
 .changelist .author, .changelist .when { color: var(--gray-700); }
@@ -505,6 +563,15 @@ table.diff {
 	border: var(--border);
 }
 col.numcol { width: 6ch; }
+/* While a selection is being made in one pane of a side-by-side diff (see
+   keys.js), the other pane, and anything spanning both, stays out of it.
+   A row of code has the left pane in its first two cells; a row of threads
+   has it in its first. */
+table.diff[data-selside="left"] tr.diffrow > td:nth-child(n+3),
+table.diff[data-selside="left"] tr.threadrow > td:nth-child(n+2),
+table.diff[data-selside="right"] tr.diffrow > td:nth-child(-n+2),
+table.diff[data-selside="right"] tr.threadrow > td:first-child,
+table.diff[data-selside] td.skipcell { user-select: none; }
 table.diff td { padding: 0; vertical-align: top; }
 
 td.num {
@@ -659,6 +726,17 @@ tr.threadrow td.threadcell {
 .comment .author { font-weight: 500; }
 .comment .when { color: var(--gray-500); font-size: 11px; }
 .comment .body { white-space: pre-wrap; word-break: break-word; }
+.comment .body pre {
+	margin: 4px 0;
+	padding: 4px 8px;
+	background: var(--gray-50);
+	border: var(--border);
+	border-radius: 4px;
+	font-family: var(--mono);
+	font-size: 12px;
+	white-space: pre;
+	overflow-x: auto;
+}
 
 /* Agent replies are visually distinct from the reviewer's own comments,
  * which is the point of tagging them. */
@@ -776,6 +854,9 @@ tr.inlinerow > td { padding: 0 0 8px 28px; background: #fff; }
  * needs its own frame to read as one rather than running into the rows
  * above and below. */
 tr.inlinerow table.inlinediff { border: var(--border); margin-top: 4px; }
+/* Its lines scroll into view below the pinned row of their file, which
+ * the page's scroll padding does not count. */
+tr.inlinerow tr { scroll-margin-top: 36px; }
 
 /* The bar that appears when n or p runs off the end of a diff, telling
  * you that pressing it again moves to the next or previous file. */

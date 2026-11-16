@@ -35,6 +35,7 @@ var tmpl = template.Must(template.New("").Funcs(template.FuncMap{
 	"keySections":   func() []keySection { return keyHelp },
 	"keyMap":        func() template.JS { return template.JS(keyMapJSON()) },
 	"kbd":           kbdHTML,
+	"body":          bodyHTML,
 	"threadArg":     threadArg,
 	"reviewedArg":   reviewedArg,
 	"snapshotArg":   snapshotReviewedArg,
@@ -672,15 +673,23 @@ const messageLines = 10
 
 // splitMessage divides a commit message into the part to show and the
 // part to fold away, and reports how many lines were folded.
+//
+// A blank line at the fold goes to rest. A browser draws no line for a
+// newline that ends a pre element, so the blank line would vanish from
+// the end of head.
 func splitMessage(msg string) (head, rest string, more int) {
 	msg = strings.TrimRight(msg, "\n")
 	lines := strings.Split(msg, "\n")
 	if len(lines) <= messageLines {
 		return msg, "", 0
 	}
-	return strings.Join(lines[:messageLines], "\n"),
-		strings.Join(lines[messageLines:], "\n"),
-		len(lines) - messageLines
+	n := messageLines
+	for n > 0 && lines[n-1] == "" {
+		n--
+	}
+	return strings.Join(lines[:n], "\n"),
+		strings.Join(lines[n:], "\n"),
+		len(lines) - n
 }
 
 // changeInfo gathers the counts shown beside a change in either list.
@@ -1710,7 +1719,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request, r *Review) er
 		return s.renderThread(w, req, r, n)
 	}
 
-	_, v, _, err := s.fragPage(req, r)
+	ch, v, _, err := s.fragPage(req, r)
 	if err != nil {
 		return err
 	}
@@ -1732,13 +1741,24 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request, r *Review) er
 	if err != nil {
 		return err
 	}
-	return tmpl.ExecuteTemplate(w, "threadrow", &threadFrag{
+	if err := tmpl.ExecuteTemplate(w, "threadrow", &threadFrag{
 		Thread:  t,
 		Repo:    r.Name,
 		Side:    side,
 		Unified: req.FormValue("unified") == "1",
 		User:    s.user,
-	})
+	}); err != nil {
+		return err
+	}
+	// The response is parsed as table rows, where a bare span would be
+	// thrown out of the table, so the out-of-band button travels inside a
+	// template, which htmx looks into for swaps.
+	io.WriteString(w, "<template>")
+	if err := s.publishButtonOOB(w, req, r, ch.Key); err != nil {
+		return err
+	}
+	io.WriteString(w, "</template>")
+	return nil
 }
 
 // anchorText returns the text of the line a new comment is attached to.
@@ -2059,10 +2079,62 @@ func (s *server) lgtm(w http.ResponseWriter, req *http.Request, r *Review) error
 		if err := r.SpreadMarks(snap.Key); err != nil {
 			return err
 		}
-		// The reviewed buttons all over the page have just changed.
+		// An LGTM goes out with the comments that came with it, as a
+		// Gerrit vote does.
+		if _, err := r.DB.Publish(r.Root(), snap.Key); err != nil {
+			return err
+		}
+		// The reviewed buttons and the publish button have just changed.
 		w.Header().Set("HX-Refresh", "true")
 	}
 	return tmpl.ExecuteTemplate(w, "lgtmbutton", lgtmArg(r.Name, id, on))
+}
+
+// bodyHTML renders the text of a comment. It is plain text, shown as
+// written, except that a Markdown fenced code block is set as code: that
+// is how c in the web interface quotes the lines selected in a diff. A
+// fence left open runs to the end of the comment.
+func bodyHTML(body string) template.HTML {
+	var b strings.Builder
+	var text []string // lines of plain text not yet written
+	writeText := func() {
+		b.WriteString(template.HTMLEscapeString(strings.Join(text, "\n")))
+		text = text[:0]
+	}
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		fence := fenceOf(lines[i])
+		if fence == "" {
+			text = append(text, lines[i])
+			continue
+		}
+		writeText()
+		var code []string
+		for i++; i < len(lines); i++ {
+			if end := fenceOf(lines[i]); len(end) >= len(fence) && strings.TrimSpace(lines[i]) == end {
+				break
+			}
+			code = append(code, lines[i])
+		}
+		b.WriteString("<pre>" + template.HTMLEscapeString(strings.Join(code, "\n")) + "</pre>")
+	}
+	writeText()
+	return template.HTML(b.String())
+}
+
+// fenceOf returns the run of three or more backticks that line starts
+// with, if it is a Markdown code fence: indented at most three spaces,
+// with at most a language name after the backticks.
+func fenceOf(line string) string {
+	s := strings.TrimLeft(line, " ")
+	if len(line)-len(s) > 3 {
+		return ""
+	}
+	n := len(s) - len(strings.TrimLeft(s, "`"))
+	if n < 3 || strings.ContainsAny(strings.TrimSpace(s[n:]), "` \t") {
+		return ""
+	}
+	return s[:n]
 }
 
 // lineHTML renders one line of a diff, marking the byte ranges that changed

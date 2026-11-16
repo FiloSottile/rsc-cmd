@@ -360,14 +360,18 @@ func TestServerAgentCommentIsDistinct(t *testing.T) {
 
 func TestServerPublish(t *testing.T) {
 	s, r, _ := newTestServer(t)
-	post(t, s, repoURL(t, r, "/f/comment"), url.Values{
+	w := post(t, s, repoURL(t, r, "/f/comment"), url.Values{
 		"key": {"Itest1"}, "f": {"a.go"}, "side": {"new"}, "line": {"1"}, "body": {"a draft"},
 	})
+	// The new thread brings the button with it, so it shows without a reload.
+	if body := w.Body.String(); !strings.Contains(body, `<template>`) || !strings.Contains(body, "Publish 1 Draft") {
+		t.Errorf("new comment response has no out-of-band publish button:\n%s", body)
+	}
 
 	if body := mustGet(t, s, repoURL(t, r, "/c/Itest1")); !strings.Contains(body, "Publish 1 Draft") {
 		t.Errorf("file list has no publish button:\n%s", body)
 	}
-	w := post(t, s, repoURL(t, r, "/publish"), url.Values{"key": {"Itest1"}, "return": {repoURL(t, r, "/c/Itest1")}})
+	w = post(t, s, repoURL(t, r, "/publish"), url.Values{"key": {"Itest1"}, "return": {repoURL(t, r, "/c/Itest1")}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("publish = %d: %s", w.Code, w.Body.String())
 	}
@@ -1546,6 +1550,10 @@ func TestLGTM(t *testing.T) {
 		t.Error("LGTM is lit before it was pressed")
 	}
 
+	post(t, s, repoURL(t, r, "/f/comment"), url.Values{
+		"key": {"Itest1"}, "f": {"a.go"}, "side": {"new"}, "line": {"1"}, "body": {"a draft"},
+	})
+
 	id := strconv.FormatInt(snaps[0].ID, 10)
 	w := post(t, s, repoURL(t, r, "/f/lgtm?snapshot=")+id+"&on=1", nil)
 	if w.Code != http.StatusOK {
@@ -1556,6 +1564,9 @@ func TestLGTM(t *testing.T) {
 	}
 	if ok, _ := r.DB.SnapshotLGTM(snaps[0].ID); !ok {
 		t.Error("LGTM not recorded")
+	}
+	if threads, _ := r.DB.Threads(r.Root(), "Itest1"); threads[0].Comments[0].Draft {
+		t.Error("LGTM did not publish the change's drafts")
 	}
 	if body = mustGet(t, s, repoURL(t, r, "/c/Itest1")); !strings.Contains(body, "lgtm on") {
 		t.Error("LGTM is not lit after reload")
@@ -1689,6 +1700,15 @@ func TestInlineDiffURL(t *testing.T) {
 	// And the button that shows them all is on the page.
 	if !strings.Contains(body, `id="expandall"`) {
 		t.Error("no Expand all button on the change page")
+	}
+
+	// The button that hides tests sits by the filter box, on this page
+	// only: nowhere else lists files.
+	if !strings.Contains(body, `id="hidetests"`) {
+		t.Error("no Hide tests button on the change page")
+	}
+	if list := mustGet(t, s, "/"+r.Name); strings.Contains(list, `id="hidetests"`) {
+		t.Error("Hide tests button on the change list, which has no files to hide")
 	}
 }
 
@@ -2553,5 +2573,83 @@ func TestCommentsTabsEmptyStates(t *testing.T) {
 	}
 	if strings.Contains(body, "No resolved comments.") {
 		t.Error("resolved tab shows its placeholder despite having a thread")
+	}
+}
+
+// TestBodyHTML checks that a comment is shown as written except for its
+// fenced code blocks, and that nothing in either is taken for markup.
+func TestBodyHTML(t *testing.T) {
+	for _, tt := range []struct{ body, want string }{
+		{"plain <b>text</b>\n", "plain &lt;b&gt;text&lt;/b&gt;"},
+		{"```\nif a < b {\n\treturn\n}\n```\nwhy?\n", "<pre>if a &lt; b {\n\treturn\n}</pre>why?"},
+		{"see\n\n```go\nx := 1\n```\n\nand\n", "see\n<pre>x := 1</pre>\nand"},
+		// A longer fence encloses a shorter one.
+		{"````\n```\n````\n", "<pre>```</pre>"},
+		// An open fence runs to the end.
+		{"a\n```\nb\n", "a<pre>b</pre>"},
+		// Backticks in running text are not a fence.
+		{"use ```x``` here\n```not a fence```\n", "use ```x``` here\n```not a fence```"},
+	} {
+		if got := string(bodyHTML(tt.body)); got != tt.want {
+			t.Errorf("bodyHTML(%q) = %q, want %q", tt.body, got, tt.want)
+		}
+	}
+}
+
+// TestBehindSnapshotButton checks that a change amended since its newest
+// snapshot lights its Snapshot button, until it is snapshotted again.
+func TestBehindSnapshotButton(t *testing.T) {
+	s, r, dir := newTestServer(t)
+	page := repoURL(t, r, "/c/Itest1")
+	if body := mustGet(t, s, page); strings.Contains(body, `class="behind"`) {
+		t.Fatalf("a change that has not moved lights its Snapshot button:\n%s", body)
+	}
+
+	write(t, dir, "a.go", "package main\n\nfunc main() {\n\tprintln(\"more\")\n}\n")
+	do(t, dir, "git", "add", ".")
+	do(t, dir, "git", "commit", "-q", "--amend", "--no-edit")
+	if body := mustGet(t, s, page); !strings.Contains(body, `class="behind"`) {
+		t.Errorf("an amended change does not light its Snapshot button:\n%s", body)
+	}
+
+	post(t, s, repoURL(t, r, "/snapshot"), url.Values{"key": {"Itest1"}})
+	if body := mustGet(t, s, page); strings.Contains(body, `class="behind"`) {
+		t.Errorf("the Snapshot button is still lit after a snapshot:\n%s", body)
+	}
+}
+
+func TestSplitMessage(t *testing.T) {
+	lines := func(n int) []string {
+		var l []string
+		for i := 1; i <= n; i++ {
+			l = append(l, fmt.Sprintf("line %d", i))
+		}
+		return l
+	}
+
+	short := strings.Join(lines(messageLines), "\n")
+	if head, rest, more := splitMessage(short + "\n"); head != short || rest != "" || more != 0 {
+		t.Errorf("short message split into %q, %q, %d", head, rest, more)
+	}
+
+	// The blank line that separates two paragraphs falls right after the
+	// fold, and then right before it.
+	for _, blank := range []int{messageLines, messageLines - 1} {
+		l := lines(messageLines + 3)
+		l[blank] = ""
+		msg := strings.Join(l, "\n")
+		head, rest, more := splitMessage(msg)
+		if head+"\n"+rest != msg {
+			t.Errorf("blank at %d: head and rest do not add up to the message: %q, %q", blank, head, rest)
+		}
+		if strings.HasSuffix(head, "\n") {
+			t.Errorf("blank at %d: head ends in a blank line: %q", blank, head)
+		}
+		if !strings.HasPrefix(rest, "\n") {
+			t.Errorf("blank at %d: rest does not start with the blank line: %q", blank, rest)
+		}
+		if want := strings.Count(rest, "\n") + 1; more != want {
+			t.Errorf("blank at %d: more = %d, want %d", blank, more, want)
+		}
 	}
 }

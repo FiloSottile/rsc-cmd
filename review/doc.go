@@ -128,6 +128,10 @@ command is harmless. It is not quite a no-op: it still settles the
 reviewed marks, which is what to reach for when they look out of date.
 Snapshots are numbered from 1 within each change.
 
+The diffs are of snapshots, but the commit message and stack shown beside
+them are of the change as it is now. When the change has moved on since its
+newest snapshot, its Snapshot button turns red.
+
 Any two snapshots can be compared. The base selector at the top of a
 change chooses what the diff is against: the commit's parent, which is
 the whole change, or an earlier snapshot, which is just what has happened
@@ -288,6 +292,9 @@ Because one implies the other, the change list shows the LGTM chip in
 place of the reviewed chip rather than beside it, which would say the same
 thing twice on every row.
 
+Pressing it also publishes the change's drafts, as a Gerrit vote sends the
+drafts along with it: the comments are part of what the LGTM says.
+
 Which snapshot carries it is shown in the change's own snapshot list, as a
 chip on that snapshot's line. The mark belongs to a snapshot rather than to
 the change, so where it sits is the whole of what it says: the same button
@@ -338,7 +345,10 @@ The command-line mode exists so that an agent can take part in a review.
 
 prints the unresolved comment threads, each with its number, the file and
 line it is attached to, the code it was written against, and the comments
-themselves. Published comments only: drafts are the reviewer's unfinished
+themselves. They are the threads on the current change and on the pending
+changes it is built on; comments on other branches are about code that is
+not checked out, and are left out. Naming a change prints the threads on
+that change alone. Published comments only: drafts are the reviewer's unfinished
 thoughts, and -drafts is required to see them. The -all flag includes
 resolved threads, -s limits the output to one snapshot, and -c sets how
 much context to show.
@@ -446,6 +456,13 @@ The keyboard shortcuts are Gerrit's, so muscle memory carries over. Press
 ? for the full list. In brief: j and k move, o opens, u goes up, n and p
 move between diff chunks, N and P between comment threads, c writes a
 comment, and ⌘-Enter saves it. G grabs a snapshot.
+
+With text selected in a diff, c puts the comment on the last line of the
+selection and starts it with the selected code quoted as a Markdown fenced
+block, which comments show as code. The quote is taken from one side of a
+side-by-side diff, the one the selection starts in, even though dragging
+across lines highlights both. This works in the diffs shown inline on the
+change page too.
 
 Both n and p bring the chunk they land on up to about ten lines below the
 top of the window, so that what follows it is on screen: a chunk read with

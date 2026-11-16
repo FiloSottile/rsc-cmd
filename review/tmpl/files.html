@@ -13,7 +13,11 @@
       <form method="post" action="{{.RepoURL}}/snapshot">
         <input type="hidden" name="key" value="{{.Key}}">
         <input type="hidden" name="return" value="{{.SelfURL}}">
+        {{with .Behind}}
+        <button type="submit" class="behind" data-busy="Snapshotting…" title="The change has moved on since Snapshot {{.N}}, which the diffs show. Record a snapshot (G)">Snapshot</button>
+        {{else}}
         <button type="submit" data-busy="Snapshotting…" title="Record a snapshot (G)">Snapshot</button>
+        {{end}}
       </form>
       {{end}}
     </div>
@@ -27,7 +31,11 @@
       {{if .MessageRest}}
       <details>
         <summary><span class="more">▾ {{.MoreLines}} more line{{if ne .MoreLines 1}}s{{end}}</span><span class="less">▴ Shorten</span></summary>
-        <pre>{{.MessageRest}}</pre>
+        {{/* The HTML parser drops a newline that directly follows the pre
+             tag. The newline here is the one it drops, so a blank line at
+             the start of MessageRest survives. */ -}}
+        <pre>
+{{.MessageRest}}</pre>
       </details>
       {{end}}
     </section>

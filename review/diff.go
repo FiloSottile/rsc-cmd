@@ -7,6 +7,9 @@ package main
 import (
 	"bytes"
 	"strings"
+
+	"znkr.io/diff"
+	"znkr.io/diff/textdiff"
 )
 
 // A change records that a[A0:A1] is replaced by b[B0:B1].
@@ -21,148 +24,27 @@ type change struct {
 // it uses the fewest possible insertions and deletions.
 func diffChanges[T comparable](a, b []T) []change {
 	var out []change
-	diffRange(a, b, 0, len(a), 0, len(b), &out)
-	return coalesce(out)
-}
-
-// coalesce merges changes that abut. Myers's algorithm reports a block of
-// lines replaced by an unrelated block as a deletion immediately followed
-// by an insertion; joining them lets the two blocks be shown side by side
-// as a single edit rather than as an unrelated removal and addition.
-func coalesce(c []change) []change {
-	out := c[:0]
-	for _, x := range c {
-		if n := len(out); n > 0 && out[n-1].A1 == x.A0 && out[n-1].B1 == x.B0 {
-			out[n-1].A1 = x.A1
-			out[n-1].B1 = x.B1
-			continue
-		}
-		out = append(out, x)
+	for _, h := range diff.Hunks(a, b, diff.Context(0), diff.Minimal()) {
+		out = append(out, change{h.PosX, h.EndX, h.PosY, h.EndY})
 	}
 	return out
 }
 
-// diffRange appends to *out the changes converting a[a0:a1] into b[b0:b1].
-// It trims the common prefix and suffix and then splits the remaining
-// problem in half at a point on an optimal edit path, recursing on each half.
-func diffRange[T comparable](a, b []T, a0, a1, b0, b1 int, out *[]change) {
-	for a0 < a1 && b0 < b1 && a[a0] == b[b0] {
-		a0++
-		b0++
+// lineChanges returns the changes converting the lines of a into the lines
+// of b, in increasing order of position. Every line of both must end in a
+// newline.
+//
+// There is often more than one way to read an edit as a set of changed
+// lines: a block added after another can be said to start at the closing
+// brace of the one above or at its own first line. The line diff slides
+// each change to the reading a person would give, judging by indentation
+// and blank lines, the way git diff does.
+func lineChanges(a, b string) []change {
+	var out []change
+	for _, h := range textdiff.Hunks(a, b, diff.Context(0), textdiff.IndentHeuristic()) {
+		out = append(out, change{h.LineNoX, h.EndLineNoX, h.LineNoY, h.EndLineNoY})
 	}
-	for a0 < a1 && b0 < b1 && a[a1-1] == b[b1-1] {
-		a1--
-		b1--
-	}
-	if a0 == a1 && b0 == b1 {
-		return
-	}
-	if a0 == a1 || b0 == b1 {
-		// Pure insertion or pure deletion.
-		*out = append(*out, change{a0, a1, b0, b1})
-		return
-	}
-	x, y := bisect(a[a0:a1], b[b0:b1])
-	if x <= 0 && y <= 0 || x >= a1-a0 && y >= b1-b0 {
-		// No split point: replace the whole range. Should not happen,
-		// but recursing on a degenerate split would not terminate.
-		*out = append(*out, change{a0, a1, b0, b1})
-		return
-	}
-	diffRange(a, b, a0, a0+x, b0, b0+y, out)
-	diffRange(a, b, a0+x, a1, b0+y, b1, out)
-}
-
-// bisect finds a point (x, y) lying on an optimal edit path from
-// (0, 0) to (len(a), len(b)), dividing the problem roughly in half.
-// It runs Myers's algorithm forward from the start and backward from
-// the end until the two searches meet. It reports (-1, -1) if a and b
-// have nothing in common.
-func bisect[T comparable](a, b []T) (int, int) {
-	n, m := len(a), len(b)
-	maxD := (n + m + 1) / 2
-	off := maxD + 1
-	size := 2*maxD + 3
-
-	// v1[off+k] is how far the forward search has reached on diagonal k,
-	// v2[off+k] the same for the backward search. -1 means unvisited.
-	v1 := make([]int, size)
-	v2 := make([]int, size)
-	for i := range v1 {
-		v1[i] = -1
-		v2[i] = -1
-	}
-	v1[off+1] = 0
-	v2[off+1] = 0
-
-	delta := n - m
-	// When delta is odd the two searches can only overlap during the
-	// forward pass; when it is even, only during the backward pass.
-	front := delta%2 != 0
-
-	// The k ranges shrink as diagonals run off the edge of the grid.
-	k1start, k1end := 0, 0
-	k2start, k2end := 0, 0
-
-	for d := 0; d <= maxD; d++ {
-		for k1 := -d + k1start; k1 <= d-k1end; k1 += 2 {
-			i := off + k1
-			var x1 int
-			if k1 == -d || (k1 != d && v1[i-1] < v1[i+1]) {
-				x1 = v1[i+1]
-			} else {
-				x1 = v1[i-1] + 1
-			}
-			y1 := x1 - k1
-			for x1 < n && y1 < m && a[x1] == b[y1] {
-				x1++
-				y1++
-			}
-			v1[i] = x1
-			switch {
-			case x1 > n:
-				k1end += 2
-			case y1 > m:
-				k1start += 2
-			case front:
-				if j := off + delta - k1; 0 <= j && j < size && v2[j] != -1 {
-					if x1 >= n-v2[j] {
-						return x1, y1
-					}
-				}
-			}
-		}
-		for k2 := -d + k2start; k2 <= d-k2end; k2 += 2 {
-			i := off + k2
-			var x2 int
-			if k2 == -d || (k2 != d && v2[i-1] < v2[i+1]) {
-				x2 = v2[i+1]
-			} else {
-				x2 = v2[i-1] + 1
-			}
-			y2 := x2 - k2
-			for x2 < n && y2 < m && a[n-x2-1] == b[m-y2-1] {
-				x2++
-				y2++
-			}
-			v2[i] = x2
-			switch {
-			case x2 > n:
-				k2end += 2
-			case y2 > m:
-				k2start += 2
-			case !front:
-				if j := off + delta - k2; 0 <= j && j < size && v1[j] != -1 {
-					x1 := v1[j]
-					y1 := x1 - (j - off)
-					if x1 >= n-x2 {
-						return x1, y1
-					}
-				}
-			}
-		}
-	}
-	return -1, -1
+	return out
 }
 
 // A Span is a byte range within a line, used to highlight
@@ -266,6 +148,14 @@ func splitLines(data []byte) (lines []string, noNewline bool) {
 	return strings.Split(s, "\n"), noNewline
 }
 
+// terminated returns data as a string in which every line ends in a newline.
+func terminated(data []byte) string {
+	if len(data) == 0 || data[len(data)-1] == '\n' {
+		return string(data)
+	}
+	return string(data) + "\n"
+}
+
 // Diff computes the side-by-side diff of old and new.
 func Diff(old, new []byte) *FileDiff {
 	if isBinary(old) || isBinary(new) {
@@ -276,7 +166,9 @@ func Diff(old, new []byte) *FileDiff {
 	d := &FileDiff{LNoNewline: aNo, RNoNewline: bNo}
 
 	ai, bi := 0, 0
-	for _, c := range diffChanges(a, b) {
+	// A missing final newline is reported apart from the rows, so it must
+	// not make the last line of one side differ from the other's.
+	for _, c := range lineChanges(terminated(old), terminated(new)) {
 		for ; ai < c.A0; ai, bi = ai+1, bi+1 {
 			d.Rows = append(d.Rows, Row{
 				Kind: RowEqual,

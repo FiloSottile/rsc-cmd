@@ -579,6 +579,65 @@ func TestJJPendingAll(t *testing.T) {
 	}
 }
 
+// TestJJStack checks that the stack is the working copy and what it is
+// built on, and not a branch beside it. In jj every pending commit is
+// listed whatever is checked out, so unlike in git the two differ.
+func TestJJStack(t *testing.T) {
+	dir := newJJRepo(t)
+	r, _ := OpenRepo(dir)
+
+	rev := func(subject string) string {
+		t.Helper()
+		changes, err := r.Changes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range changes {
+			if c.Subject == subject {
+				return c.Rev
+			}
+		}
+		t.Fatalf("no change %q", subject)
+		return ""
+	}
+	stack := func() string {
+		t.Helper()
+		changes, err := r.Stack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var subjects []string
+		for _, c := range changes {
+			subjects = append(subjects, c.Subject)
+		}
+		slices.Sort(subjects)
+		return strings.Join(subjects, " ")
+	}
+
+	// Two branches on one base, the second of them checked out.
+	do(t, dir, "jj", "describe", "-m", "base")
+	write(t, dir, "base.txt", "base\n")
+	do(t, dir, "jj", "new", "-m", "left")
+	write(t, dir, "left.txt", "left\n")
+	do(t, dir, "jj", "new", "-m", "right", rev("base"))
+	write(t, dir, "right.txt", "right\n")
+	if got := stack(); got != "base right" {
+		t.Errorf("stack = %q, want base and right", got)
+	}
+
+	// A merge is built on everything it merges.
+	do(t, dir, "jj", "new", "-m", "merge", rev("left"), rev("right"))
+	if got := stack(); got != "base left merge right" {
+		t.Errorf("stack of a merge = %q, want all four", got)
+	}
+
+	// Moving back down leaves what was above out of it.
+	do(t, dir, "jj", "edit", rev("left"))
+	if got := stack(); got != "base left" {
+		t.Errorf("stack = %q, want base and left", got)
+	}
+}
+
 // TestJJChangeIDStable is the case git cannot handle without a Change-Id
 // trailer: rewriting the commit keeps the change ID, so comments stay put.
 func TestJJChangeIDStable(t *testing.T) {
@@ -994,4 +1053,63 @@ func TestJJRootParent(t *testing.T) {
 			t.Errorf("change %s on the root commit has ParentKey %q", c.Key, c.ParentKey)
 		}
 	}
+}
+
+// TestJJWorkspace checks that a secondary workspace is the same repository
+// as the workspace it was added from: reviews recorded through either are
+// found from the other, a snapshot can be pinned from it, and the empty
+// commit each workspace sits on is nobody's change.
+func TestJJWorkspace(t *testing.T) {
+	dir := newJJRepo(t)
+	write(t, dir, "a.txt", "one\n")
+	do(t, dir, "jj", "describe", "-m", "first")
+	do(t, dir, "jj", "new")
+	ws := filepath.Join(t.TempDir(), "ws")
+	do(t, dir, "jj", "workspace", "add", "-r", "@-", ws)
+
+	main, err := OpenRepo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenRepo(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Root() != main.Root() {
+		t.Errorf("workspace Root = %q, want %q", r.Root(), main.Root())
+	}
+	if got, err := filepath.EvalSymlinks(r.WorkDir()); err != nil || got != evalSymlinks(t, ws) {
+		t.Errorf("workspace WorkDir = %q, want %q", r.WorkDir(), ws)
+	}
+	if r.(*jjRepo).opID() == "" {
+		t.Errorf("no operation ID from the workspace")
+	}
+
+	for _, repo := range []Repo{main, r} {
+		changes, err := repo.Changes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var real []*Change
+		for _, c := range changes {
+			if !c.Working {
+				real = append(real, c)
+			}
+		}
+		if len(real) != 1 || real[0].Subject != "first" {
+			t.Fatalf("from %s: changes = %v, want only %q", repo.WorkDir(), changes, "first")
+		}
+		if err := repo.Pin(refName(real[0].Key)+"/1", real[0].Rev); err != nil {
+			t.Errorf("from %s: Pin: %v", repo.WorkDir(), err)
+		}
+	}
+}
+
+func evalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	p, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

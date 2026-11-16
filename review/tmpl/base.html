@@ -21,6 +21,7 @@
   <span class="file" title="{{.FileName}}">{{.FileName}}</span>
   {{end}}
   <span class="spacer"></span>
+  {{if eq .Page "files"}}<button id="hidetests" class="linkish" aria-pressed="false" title="Hide Go test files and testdata directories">Hide tests</button>{{end}}
   <input id="search" class="search" type="search" placeholder="Filter (/)" autocomplete="off" spellcheck="false">
   <button id="helpbutton" class="linkish" title="Keyboard shortcuts">?</button>
 </header>

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,7 +71,13 @@ func (*localExec) run(mode runMode, cmd ...string) (out string, err error) {
 	}
 	orig := cmd
 	var env []string
+	var dir string
 	for len(cmd) > 0 && strings.Contains(cmd[0], "=") {
+		if k, v, _ := strings.Cut(cmd[0], "="); k == "WD" {
+			dir = v
+			cmd = cmd[1:]
+			continue
+		}
 		if env == nil {
 			env = os.Environ()
 		}
@@ -83,6 +90,7 @@ func (*localExec) run(mode runMode, cmd ...string) (out string, err error) {
 
 	c := exec.Command(cmd[0], cmd[1:]...)
 	c.Env = env
+	c.Dir = dir
 
 	var stdout, stderr bytes.Buffer
 	c.Stdout = &stdout
@@ -158,6 +166,8 @@ func (l *Lab) scanHosts() error {
 //
 // For ssh-able machines, scanMachine checks that ssh works,
 // since it needs to ssh in to find the goos and goarch.
+// The goos and goarch are cached in .benchlab, so that runs
+// whose results are all cached need not ssh in at all.
 //
 // For gomotes, scanMachine determines the kind of gomote
 // but does not create one yet, since the goos and goarch are
@@ -181,10 +191,47 @@ func (l *Lab) scanMachine(m *machine) error {
 		}
 	}
 	m.kind = "ssh"
+	if l.readArchCache(m) {
+		return nil
+	}
 	if _, err := l.runRemote(m, 0, "date"); err != nil {
 		return err
 	}
-	return l.scanArch(m)
+	if err := l.scanArch(m); err != nil {
+		return err
+	}
+	l.writeArchCache(m)
+	return nil
+}
+
+// archCacheFile returns the path of the file caching m's goos and goarch.
+func archCacheFile(m *machine) string {
+	return ".benchlab/machine." + m.name + ".txt"
+}
+
+// readArchCache initializes m's goos and goarch from the arch cache,
+// reporting whether it succeeded. The -a flag disables the cache.
+func (l *Lab) readArchCache(m *machine) bool {
+	if l.ForceRun {
+		return false
+	}
+	data, err := l.fs.ReadFile(archCacheFile(m))
+	if err != nil {
+		return false
+	}
+	f := strings.Fields(string(data))
+	if len(f) != 2 {
+		return false
+	}
+	m.goos, m.goarch = f[0], f[1]
+	return true
+}
+
+// writeArchCache saves m's goos and goarch to the arch cache.
+func (l *Lab) writeArchCache(m *machine) {
+	if err := l.fs.WriteFile(archCacheFile(m), []byte(m.goos+" "+m.goarch+"\n"), 0666); err != nil {
+		l.log.Print(err)
+	}
 }
 
 // scanArch determines the GOOS and GOARCH for the machine.
@@ -248,6 +295,57 @@ func (l *Lab) upload(m *machine, files []string) error {
 		for _, file := range files {
 			if _, err := l.runLocal(0, "gomote", "put", m.gomoteName, file); err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+// setupRunDirs creates a per-commit working directory on the remote machine
+// and uploads testdata into it. On local machines the directories are created
+// in .benchlab so the test binary does not run directly in $HOME.
+func (l *Lab) setupRunDirs(m *machine) error {
+	commits := make(map[string]bool)
+	for _, j := range m.jobs {
+		commits[j.commit] = true
+	}
+	for commit := range commits {
+		dir := "benchlab.run." + commit
+		switch m.kind {
+		case "local":
+			if err := l.fs.MkdirAll(dir, 0777); err != nil {
+				return err
+			}
+			if tar := l.testdata[commit]; tar != "" {
+				if _, err := l.runLocal(0, "tar", "-xzf", tar, "-C", dir); err != nil {
+					return err
+				}
+			}
+		case "ssh":
+			if _, err := l.runRemote(m, 0, "mkdir", "-p", dir); err != nil {
+				return err
+			}
+			if tar := l.testdata[commit]; tar != "" {
+				l.log.Printf("uploading testdata for %s to %s", commit, m.name)
+				if _, err := l.runLocal(0, "scp", tar, m.name+":"+dir+"/"); err != nil {
+					return err
+				}
+				if _, err := l.runRemote(m, 0, "tar", "-xzf", dir+"/"+filepath.Base(tar), "-C", dir); err != nil {
+					return err
+				}
+				l.runRemote(m, 0, "rm", dir+"/"+filepath.Base(tar))
+			}
+		case "gomote":
+			// gomote run defaults CWD to the command's directory (e.g.
+			// /usr/bin for mkdir), so use -dir to run in the workdir.
+			if _, err := l.runLocal(0, "gomote", "run", "-dir", ".", m.gomoteName, "mkdir", "-p", dir); err != nil {
+				return err
+			}
+			if tar := l.testdata[commit]; tar != "" {
+				l.log.Printf("uploading testdata for %s to %s", commit, m.name)
+				if _, err := l.runLocal(0, "gomote", "puttar", "-dir", dir, m.gomoteName, tar); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -321,6 +419,26 @@ func shellSafe(arg string) bool {
 	return true
 }
 
+// runRemoteDir runs a command on the machine with the working directory
+// set to dir. For local execution it uses the WD= mechanism; for ssh it
+// wraps the command in "cd dir && exec ..."; for gomote it uses -dir.
+func (l *Lab) runRemoteDir(m *machine, dir string, mode runMode, cmd ...string) (out string, err error) {
+	switch m.kind {
+	case "local":
+		cmd = append([]string{"WD=" + dir}, cmd...)
+		return l.runLocal(mode, cmd...)
+	case "ssh":
+		// ssh joins its arguments and runs them through a remote shell,
+		// so the cd and the command can travel as one shell command line.
+		shell := "cd " + shellQuoteArg(dir) + " && exec " + strings.Join(shellQuote(cmd), " ")
+		return l.runLocal(mode, "ssh", m.name, shell)
+	case "gomote":
+		cmd = stringList("gomote", "run", "-dir", dir, m.gomoteName, cmd)
+		return l.runLocal(mode, cmd...)
+	}
+	return l.runLocal(mode, cmd...)
+}
+
 // A gomoter provides access to gomotes.
 type gomoter struct {
 	initOnce    sync.Once
@@ -333,13 +451,33 @@ type gomoter struct {
 	mu sync.Mutex // for connect
 }
 
+// gomoteKindsFile caches the output of "gomote create -list", so that runs
+// whose results are all cached need not contact the gomote coordinator.
+const gomoteKindsFile = ".benchlab/gomote-kinds.txt"
+
 // init initializes the list of known gomote kinds and active available gomotes.
+// The kinds are cached in .benchlab; the -a flag forces a refresh, which is
+// also the fix if a cached kind becomes stale (for example, when a new
+// darwin version replaces gotip-darwin-arm64_15).
 func (g *gomoter) init(l *Lab) error {
 	g.initOnce.Do(func() {
+		if !l.ForceRun {
+			if data, err := l.fs.ReadFile(gomoteKindsFile); err == nil {
+				if kinds := strings.Fields(string(data)); len(kinds) > 0 {
+					g.kinds = kinds
+					return
+				}
+			}
+		}
 		// Load the set of gomote builds.
 		out, err := l.runLocal(0, "gomote", "create", "-list")
 		g.kindsErr = err
 		g.kinds = strings.Fields(out)
+		if err == nil {
+			if err := l.fs.WriteFile(gomoteKindsFile, []byte(out), 0666); err != nil {
+				l.log.Print(err)
+			}
+		}
 	})
 	return g.kindsErr
 }

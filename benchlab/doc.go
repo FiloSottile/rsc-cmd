@@ -9,8 +9,8 @@ and presents the results.
 
 Usage:
 
-	benchlab [-commit=HEAD,HEAD^] [-host=local] \
-		[-pkg=.] [-reps=R] [-run=.] [-randlayout=false] \
+	benchlab [-commit=HEAD,HEAD^] [-revisions=revset] [-host=local] \
+		[-pkg=.] [-reps=R] [-run=.] [-randlayout=false] [-rebuild-stdlib] [-chain] \
 		[-bench=.] [-benchtime=500ms] [-count=5] [-cpu=N] \
 
 Benchlab starts by building the test at the given list of commits
@@ -18,6 +18,18 @@ Benchlab starts by building the test at the given list of commits
 for the given list of hosts where the benchmark should run.
 The commit list is a comma-separated list of git commit ranges;
 the default of “HEAD,HEAD^” is equivalent to the Git range syntax “HEAD^^..”.
+
+Alternatively, the -revisions flag accepts a Jujutsu revset expression
+and resolves it to git commit hashes using “jj log”. The -commit and
+-revisions flags are mutually exclusive. All other operations (worktrees,
+builds, etc.) use git regardless of which flag was used.
+
+Benchlab also works in a Jujutsu workspace without a .git directory
+(a non-colocated repository, or a workspace created by “jj workspace add”):
+it locates the underlying Git repository with “jj git root” and points
+git commands at it. In such a workspace Git's HEAD does not track the
+checked-out commit, so either -commit or -revisions must be given
+explicitly.
 
 The host “local” (the default) denotes the local system.
 The syntax for remote hosts is described below; usually
@@ -59,6 +71,12 @@ This allows making better use of high-core systems, especially when
 running single-threaded benchmarks, at the cost of some potential
 measurement noise.
 
+When more than two commits are given, benchstat compares each commit
+against the first. The -chain flag instead reports the incremental
+difference each commit makes: benchlab writes a separate benchstat
+comparison for each adjacent pair of commits, so each commit is
+compared to the one immediately before it.
+
 After each individual benchmark run finishes, benchlab appends
 the raw results to an output file named bench.YYYY-MM-DD[.N].
 The .N is added automatically (starting at N ≥ 1) to avoid overwriting
@@ -72,6 +90,21 @@ and allows, for example, adding a new host or commit to an experiment
 without repeating all the previous work. The -a flag forces benchlab to
 ignore all cached results, although it still writes its work to the cache
 for use by future runs.
+
+# Standard Library
+
+When benchlab is run inside a Go standard library checkout (detected by the
+presence of lib/time/zoneinfo.zip), it automatically builds tests with the
+in-tree go binary at $root/bin/go and sets GOROOT to point at each worktree,
+so the user does not have to adjust their PATH.
+
+By default benchlab also runs src/make.bash inside each worktree before
+building the test, so that the compiler, linker, and other toolchain binaries
+match the checked-out source. This is necessary to correctly benchmark
+toolchain changes (cmd/compile, cmd/link, …). Pass -rebuild-stdlib=false to
+skip the rebuild and reuse the existing $root/bin and $root/pkg via symlinks
+into the worktree; this is much faster but only valid when the changes under
+benchmark do not affect code generation.
 
 # Host Name Syntax
 
@@ -122,6 +155,10 @@ Benchmark all commits from 123def to the current branch head:
 Benchmark the last three commits:
 
 	benchlab -commit=HEAD^^^..
+
+Benchmark the last three commits, comparing each to the one before it:
+
+	benchlab -commit=HEAD^^^.. -chain
 
 Benchmark only the current commit, varying the GOAMD64 setting:
 

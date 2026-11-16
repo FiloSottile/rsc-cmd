@@ -26,8 +26,9 @@ type gitRepo struct {
 	root string
 }
 
-func (r *gitRepo) Kind() string { return "git" }
-func (r *gitRepo) Root() string { return r.root }
+func (r *gitRepo) Kind() string    { return "git" }
+func (r *gitRepo) Root() string    { return r.root }
+func (r *gitRepo) WorkDir() string { return r.root }
 
 // Changes returns the commits not reachable from the upstream remote,
 // newest first, preceded by the uncommitted working tree if it is dirty.
@@ -65,6 +66,11 @@ func (r *gitRepo) Changes() ([]*Change, error) {
 	r.setParentKeys(changes, notes)
 	return changes, nil
 }
+
+// Stack returns the same changes as Changes. What is pending in git is
+// what HEAD has that the upstream does not, so all of it is already below
+// the working tree, and another branch's commits were never listed.
+func (r *gitRepo) Stack() ([]*Change, error) { return r.Changes() }
 
 // upstream returns the remote whose refs say what has landed: the one the
 // current branch tracks, which is what git itself means by upstream and

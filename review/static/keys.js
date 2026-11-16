@@ -278,17 +278,28 @@
 			const row = currentRow() || setCursor(0);
 			if (!row) return;
 			const next = row.nextElementSibling;
-			if (next && next.classList.contains("inlinerow")) { next.remove(); return; }
+			if (next && next.classList.contains("inlinerow")) {
+				next.remove();
+				setExpandLabel(!!document.querySelector("tr.inlinerow"));
+				return;
+			}
 			if (!row.dataset.inline) return;
 			fetch(row.dataset.inline)
 				.then((r) => r.text())
 				.then((html) => {
+					// A second click can ask again before the first answer lands.
+					const shown = row.nextElementSibling;
+					if (shown && shown.classList.contains("inlinerow")) return;
 					const tr = document.createElement("tr");
 					tr.className = "inlinerow";
-					tr.innerHTML = '<td colspan="4"></td>';
-					tr.firstChild.innerHTML = html;
+					const td = document.createElement("td");
+					td.colSpan = row.cells.length;
+					td.innerHTML = html;
+					tr.append(td);
 					row.after(tr);
 					if (window.htmx) htmx.process(tr);
+					setExpandLabel(true);
+					notePinnedFiles();
 				});
 		},
 
@@ -331,6 +342,8 @@
 		},
 
 		newComment() {
+			if (commentOnSelection()) return;
+			if (page !== "diff") return;
 			const row = currentRow() || setCursor(0);
 			if (!row) return;
 			const cells = row.querySelectorAll("td.num");
@@ -450,6 +463,96 @@
 		diffBaseAgainstLatest() { withParams({ base: null, s: view.latest }); },
 	};
 
+	// selectedCode finds the lines of a diff that the text selection
+	// covers. It reads them from one side only: dragging down a
+	// side-by-side diff selects both panes, and a quote of the two
+	// interleaved is no use. The side is the pane the selection starts in.
+	// The result is the selected text and the last row it came from, which
+	// is where a comment about it belongs; null means no code is selected.
+	function selectedCode() {
+		const sel = window.getSelection();
+		if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+		const range = sel.getRangeAt(0);
+		const cellOf = (n) => {
+			const el = n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
+			return el ? el.closest("td.code") : null;
+		};
+		const cell = cellOf(range.startContainer) || cellOf(range.endContainer);
+		let pane = side === "old" ? 0 : 1;
+		if (cell) pane = Array.from(cell.parentElement.querySelectorAll(":scope > td.code")).indexOf(cell);
+
+		const lines = [];
+		for (const row of document.querySelectorAll("tr.diffrow")) {
+			if (!range.intersectsNode(row)) continue;
+			const cells = row.querySelectorAll(":scope > td.code");
+			const nums = row.querySelectorAll(":scope > td.num");
+			// A unified diff has one pane, holding both sides.
+			const p = cells.length > 1 ? pane : 0;
+			// The blank half of an added or deleted line is not a line.
+			if (cells.length > 1 && (p === 0 ? row.dataset.l : row.dataset.r) === "0") continue;
+			const text = cells[p] && cells[p].querySelector(".text");
+			if (!text) continue;
+			const r = document.createRange();
+			r.selectNodeContents(text);
+			if (range.compareBoundaryPoints(Range.START_TO_START, r) > 0) r.setStart(range.startContainer, range.startOffset);
+			if (range.compareBoundaryPoints(Range.END_TO_END, r) < 0) r.setEnd(range.endContainer, range.endOffset);
+			lines.push({ row, text: r.toString(), button: nums[p] && nums[p].querySelector("button.linenum") });
+		}
+		// A selection reaches into the rows at its ends without always
+		// taking any text from them: a triple click runs to the start of
+		// the next line.
+		while (lines.length > 0 && lines[0].text === "") lines.shift();
+		while (lines.length > 0 && lines[lines.length - 1].text === "") lines.pop();
+		if (lines.length === 0) return null;
+		return { text: lines.map((l) => l.text).join("\n"), last: lines[lines.length - 1] };
+	}
+
+	// A drag that starts in one pane of a side-by-side diff selects only
+	// that pane, so that what is highlighted and what is copied is one
+	// version of the code rather than the two interleaved line by line.
+	// The other pane is made unselectable for as long as the table
+	// remembers the side, which is until the next press elsewhere in it.
+	document.addEventListener("mousedown", function (e) {
+		if (e.button !== 0) return;
+		const cell = e.target.closest && e.target.closest("table.diff:not(.unified) td.code");
+		const table = cell ? cell.closest("table.diff") : null;
+		document.querySelectorAll("table.diff[data-selside]").forEach((t) => {
+			if (t !== table) delete t.dataset.selside;
+		});
+		if (!table) return;
+		const cells = Array.from(cell.parentElement.querySelectorAll(":scope > td.code"));
+		table.dataset.selside = cells.indexOf(cell) === 0 ? "left" : "right";
+	});
+
+	// commentOnSelection opens a comment on the last selected line of a
+	// diff, starting it with the selected code as a fenced block, and
+	// reports whether there was a selection to do that with.
+	function commentOnSelection() {
+		const code = selectedCode();
+		if (!code) return false;
+		const { row, button } = code.last;
+		if (!button) return false;
+		const i = rows().indexOf(row);
+		if (i >= 0) setCursor(i, false);
+		// The fence has to be longer than any run of backticks it encloses.
+		let fence = "```";
+		for (const run of code.text.match(/`+/g) || []) {
+			if (run.length >= fence.length) fence = "`".repeat(run.length + 1);
+		}
+		const body = fence + "\n" + code.text + "\n" + fence + "\n";
+		// The form arrives as the row after this one.
+		row.addEventListener("htmx:afterSwap", function () {
+			const form = row.nextElementSibling;
+			const ta = form && form.querySelector("form.commentform textarea");
+			if (!ta) return;
+			ta.value = body;
+			ta.rows = Math.min(body.split("\n").length + 1, 20);
+			ta.setSelectionRange(body.length, body.length);
+		}, { once: true });
+		button.click();
+		return true;
+	}
+
 	// setExpandLabel keeps the button naming what pressing it would do.
 	function setExpandLabel(expanded) {
 		const b = document.getElementById("expandall");
@@ -506,10 +609,9 @@
 	// consequences off screen, which is the one place a diff is no use.
 	function scrollChunk(row) {
 		if (!row) return;
-		// The top bar is pinned over the page, so the top of the page is
-		// where the bar ends rather than where the document begins.
-		const bar = document.querySelector(".topbar");
-		const barH = bar ? bar.getBoundingClientRect().height : 0;
+		// The bars pinned over the page are where the top of it is,
+		// rather than where the document begins.
+		const barH = pinnedHeight();
 		const margin = barH + topLines * lineHeight();
 		const at = row.getBoundingClientRect().top;
 		// Near enough already: below the bar and no more than topLines down.
@@ -521,6 +623,59 @@
 		const max = Math.max(document.documentElement.scrollHeight - window.innerHeight, 0);
 		window.scrollTo(0, Math.min(Math.max(window.scrollY + at - margin, 0), max));
 	}
+
+	// pinnedHeight is how much of the top of the window is taken by the
+	// bars that stay put while the page scrolls under them: the top bar,
+	// and under it the head of a page that has buttons to keep in reach.
+	function pinnedHeight() {
+		let h = 0;
+		for (const el of document.querySelectorAll(".topbar, .pagehead")) {
+			const style = getComputedStyle(el);
+			if (style.position !== "sticky") continue;
+			h = Math.max(h, parseFloat(style.top) + el.getBoundingClientRect().height);
+		}
+		return h;
+	}
+
+	// Scrolling something into view has to bring it out from under those
+	// bars, not merely into the window, and the browser will do that for
+	// every kind of scroll if it is told how deep they are. The page head
+	// grows when a long subject wraps, so the depth follows the window.
+	function notePinned() {
+		const h = pinnedHeight() + "px";
+		document.documentElement.style.scrollPaddingTop = h;
+		// The stylesheet pins more under the bars, and has to know where
+		// they end to do it.
+		document.documentElement.style.setProperty("--pinned-height", h);
+	}
+	window.addEventListener("resize", notePinned);
+	notePinned();
+
+	// The row of a file whose diff is open inline is pinned under the bars
+	// by the stylesheet, which can only keep it there to the end of the
+	// table. It belongs to its diff, so the end of the diff pushes it up
+	// and away under the bars as it arrives.
+	function notePinnedFiles() {
+		const inline = document.querySelectorAll("tr.inlinerow");
+		if (!inline.length) return;
+		const top = pinnedHeight();
+		for (const diff of inline) {
+			const row = diff.previousElementSibling;
+			if (!row || diff.hidden) continue;
+			const room = diff.getBoundingClientRect().bottom - row.offsetHeight;
+			row.style.setProperty("--pin-top", Math.min(top, room) + "px");
+		}
+	}
+	window.addEventListener("scroll", notePinnedFiles, { passive: true });
+	window.addEventListener("resize", notePinnedFiles);
+
+	// The pinned page head draws a line under itself only once there is
+	// something scrolled beneath it to be set apart from.
+	function noteScrolled() {
+		document.body.classList.toggle("scrolled", window.scrollY > 0);
+	}
+	window.addEventListener("scroll", noteScrolled, { passive: true });
+	noteScrolled();
 
 	// A line is one row of the diff, whose height the stylesheet sets; ask
 	// for it rather than writing the number down here too.
@@ -640,15 +795,21 @@
 		if (x) { e.preventDefault(); actions.toggleAllInlineDiffs(); return; }
 		const s = e.target.closest("#showrebase");
 		if (s) { e.preventDefault(); toggleRebaseFiles(); return; }
-		// Clicking a row moves the cursor there, and anywhere in the bar
-		// of a change or a file opens it: the title is a small target for
-		// something the whole row stands for. Controls inside the row do
-		// their own thing.
+		const t = e.target.closest("#hidetests");
+		if (t) { e.preventDefault(); setHideTests(t.getAttribute("aria-pressed") !== "true"); return; }
+		// Clicking a row moves the cursor there. Anywhere in the bar of a
+		// change opens it: the title is a small target for something the
+		// whole row stands for. The bar of a file shows or hides its diff
+		// in place instead, leaving the name as the way to its own page.
+		// Controls inside the row do their own thing.
 		const row = e.target.closest("tr.item, tr.diffrow");
 		if (!row) return;
 		const i = rows().indexOf(row);
 		if (i >= 0) setCursor(i, false);
-		if (row.dataset.href && !e.target.closest("a, button, input, label, select, textarea")) {
+		if (e.target.closest("a, button, input, label, select, textarea")) return;
+		if (row.classList.contains("filerow")) {
+			if (i >= 0) actions.toggleInlineDiff();
+		} else if (row.dataset.href) {
 			go(row.dataset.href);
 		}
 	});
@@ -681,27 +842,69 @@
 		markBusy(form.querySelector('button[type="submit"]'));
 	});
 
-	// The filter box hides rows that do not match, like Gerrit's search.
+	// The filter box hides rows that do not match, like Gerrit's search,
+	// and the button beside it hides the files that are tests rather than
+	// the code under test. A row has to pass both to be shown.
 	const search = document.getElementById("search");
-	if (search) {
-		search.addEventListener("input", function () {
-			const q = search.value.toLowerCase();
-			document.querySelectorAll("tr.item").forEach(function (row) {
-				const hay = (row.dataset.filter || "").toLowerCase();
-				row.hidden = q !== "" && !hay.includes(q);
-			});
-			// The graph draws lines from a change to the change it sits on,
-			// which a filter can hide, so it stands aside until the list is
-			// whole again rather than pointing at rows that are not there.
-			document.querySelectorAll("table.withgraph").forEach(function (t) {
-				t.classList.toggle("filtered", q !== "");
-			});
-			cursor = -1;
-		});
+	const hidetests = document.getElementById("hidetests");
+
+	// The choice to hide tests outlives the page: it is a way of reading
+	// changes, not something to set again on every one.
+	const hideTestsKey = "review.hidetests";
+
+	// isTestFile reports whether a path is a Go test file or sits in a
+	// testdata directory.
+	function isTestFile(path) {
+		return path.endsWith("_test.go") || ("/" + path).includes("/testdata/");
 	}
 
-	// goFile follows one of the diff page's neighbour links, or goes up to
-	// the file list when there is no neighbour that way.
+	function applyFilter() {
+		const q = search ? search.value.toLowerCase() : "";
+		const noTests = hidetests && hidetests.getAttribute("aria-pressed") === "true";
+		let tests = 0;
+		document.querySelectorAll("tr.item").forEach(function (row) {
+			const hay = (row.dataset.filter || "").toLowerCase();
+			const test = noTests && isTestFile(row.dataset.file || "");
+			if (test) tests++;
+			row.hidden = test || (q !== "" && !hay.includes(q));
+			// A diff shown inline goes wherever its file does.
+			const next = row.nextElementSibling;
+			if (next && next.classList.contains("inlinerow")) next.hidden = row.hidden;
+		});
+		// The button says how much it is holding back, so that a file
+		// gone from the list is not a mystery.
+		if (hidetests) {
+			hidetests.textContent = noTests ? "Hiding " + tests + " test file" + (tests === 1 ? "" : "s") : "Hide tests";
+		}
+		// The graph draws lines from a change to the change it sits on,
+		// which a filter can hide, so it stands aside until the list is
+		// whole again rather than pointing at rows that are not there.
+		document.querySelectorAll("table.withgraph").forEach(function (t) {
+			t.classList.toggle("filtered", q !== "");
+		});
+		cursor = -1;
+	}
+
+	function setHideTests(on) {
+		if (!hidetests) return;
+		hidetests.setAttribute("aria-pressed", on ? "true" : "false");
+		// Storage can be turned off, which costs only the remembering.
+		try { localStorage.setItem(hideTestsKey, on ? "1" : ""); } catch (e) {}
+		document.querySelectorAll("tr.item.cursor").forEach((r) => r.classList.remove("cursor"));
+		applyFilter();
+		setCursor(0, false);
+	}
+
+	if (search) search.addEventListener("input", applyFilter);
+	if (hidetests) {
+		let on = false;
+		try { on = localStorage.getItem(hideTestsKey) === "1"; } catch (e) {}
+		if (on) {
+			hidetests.setAttribute("aria-pressed", "true");
+			applyFilter();
+		}
+	}
+
 	function goFile(id) {
 		const a = document.getElementById(id) || document.getElementById("filelistlink");
 		if (a) go(a.href);

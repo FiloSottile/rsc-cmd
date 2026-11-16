@@ -28,6 +28,9 @@ The loop:
 
         review comments
 
+    These are the comments on the commit you are on and on the pending
+    commits below it. Comments on other branches are not listed.
+
     Each thread is printed with its number in brackets, the file and line
     it is attached to as that file stands now, the code it was written
     against, and the comments themselves.
@@ -255,7 +258,7 @@ func cmdSkill(args []string) {
 		if err != nil {
 			log.Fatal(err)
 		}
-		root = repo.Root()
+		root = repo.WorkDir()
 	}
 
 	// Which tools are set up is always a question about the home

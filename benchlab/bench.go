@@ -12,7 +12,9 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"log"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +22,9 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vbauerster/mpb/v8"
+	"github.com/vbauerster/mpb/v8/decor"
 )
 
 // A job is a single run of a program on a host.
@@ -64,7 +69,18 @@ type reporter struct {
 	rawOut     io.WriteCloser                  // raw benchmark output
 	stats      string                          // benchstat output
 	statFile   string                          // path to benchstat output file
-	statCmd    []string                        // command to refresh benchstat output
+	statCmds   []statCmd                       // commands to refresh benchstat output
+
+	progress *mpb.Progress      // nil when stderr is not a TTY or nothing to do
+	bars     map[*host]*mpb.Bar // one bar per host with non-cached work
+}
+
+// A statCmd is one benchstat invocation contributing a section to the report.
+// In chain mode there is one per adjacent commit pair; otherwise a single
+// invocation compares every commit against the first.
+type statCmd struct {
+	args []string // command line, starting with "benchstat"
+	pair bool     // compares exactly two commits, enabling the compact delta table
 }
 
 func joinQuoted(s []string) string {
@@ -106,29 +122,48 @@ func (l *Lab) runAll() error {
 
 	// Choose benchstat layout.
 	// TODO: Find highest priority axis with variation.
-	bcmd := []string{
-		"benchstat", "-alpha=0.001",
-		// benchstat's default row projection is .fullname, which keeps the
-		// -N GOMAXPROCS suffix on every benchmark name. Drop it: the host
-		// column already says which machine, and N follows from that.
-		"-row=.name",
-		fmt.Sprintf("-col=commit@(%s)", joinQuoted(l.Commits)),
-		fmt.Sprintf("-table=host@(%s)", joinQuoted(l.Hosts)),
+	// Benchstat compares every column against the first, so -chain instead
+	// runs one benchstat per adjacent commit pair to show the incremental
+	// difference each commit makes.
+	groups := [][]string{l.Commits}
+	if l.Chain && len(l.Commits) > 2 {
+		groups = nil
+		for i := 1; i < len(l.Commits); i++ {
+			groups = append(groups, l.Commits[i-1:i+1])
+		}
 	}
-	if l.RandLayout {
-		// Pool the layouts instead of reporting each one separately:
-		// averaging over them is the entire point of varying them.
-		bcmd = append(bcmd, "-ignore=randlayout")
+	for _, commits := range groups {
+		bcmd := []string{
+			"benchstat", "-alpha=0.001",
+			// benchstat's default row projection is .fullname, which keeps the
+			// -N GOMAXPROCS suffix on every benchmark name. Drop it: the host
+			// column already says which machine, and N follows from that.
+			"-row=.name",
+			fmt.Sprintf("-col=commit@(%s)", joinQuoted(commits)),
+			fmt.Sprintf("-table=host@(%s)", joinQuoted(l.Hosts)),
+		}
+		if l.RandLayout {
+			// Pool the layouts instead of reporting each one separately:
+			// averaging over them is the entire point of varying them.
+			bcmd = append(bcmd, "-ignore=randlayout")
+		}
+		bcmd = append(bcmd, rawFile)
+		l.report.statCmds = append(l.report.statCmds, statCmd{bcmd, len(commits) == 2})
 	}
-	l.report.statCmd = append(bcmd, rawFile)
 
 	// Make list of job by host, loading cached results if available.
 	cpuArgs := []string{}
 	if l.TestCPU > 0 {
 		cpuArgs = []string{fmt.Sprintf("-test.cpu=%d", l.TestCPU)}
 	}
+	// Phase 0 runs tests and smoke-runs each benchmark once at -benchtime=1x.
+	// That catches benchmarks that fail to build or run before we spend the
+	// rep budget on them, and lets the rep gating reuse j.parent.success.
 	testArgs := slices.Clip(append(cpuArgs,
 		fmt.Sprintf("-test.run=%s", l.TestRun),
+		fmt.Sprintf("-test.bench=%s", l.TestBench),
+		"-test.benchtime=1x",
+		"-test.count=1",
 	))
 	benchArgs := slices.Clip(append(cpuArgs,
 		"-test.run=^$",
@@ -185,6 +220,7 @@ func (l *Lab) runAll() error {
 
 	l.log.Printf("running benchmarks; tail -F %s for updates", l.report.statFile)
 	l.report.start(l)
+	defer l.report.finish()
 
 	if err := parDo(l, l.machines, l.runMachine); err != nil {
 		return err
@@ -218,6 +254,10 @@ func (l *Lab) runMachine(m *machine) error {
 		need[j.exe.name] = true
 	}
 	if err := l.upload(m, slices.Sorted(maps.Keys(need))); err != nil {
+		return err
+	}
+
+	if err := l.setupRunDirs(m); err != nil {
 		return err
 	}
 
@@ -256,11 +296,21 @@ func (l *Lab) runJob(j *job, done chan<- *job) {
 		}
 	}
 
+	m := j.host.machine
 	prog := j.exe.name
-	if j.host.machine.kind != "local" {
+	dir := "benchlab.run." + j.commit
+	switch m.kind {
+	case "local":
+		prog, _ = filepath.Abs(prog)
+	case "ssh":
+		// Binary is in $HOME; ../ reaches it from the run dir via the shell.
+		prog = "../" + filepath.Base(prog)
+	case "gomote":
+		// The buildlet resolves cmd relative to its workdir (independent of
+		// -dir) and rejects "..", so refer to the binary by basename.
 		prog = "./" + filepath.Base(prog)
 	}
-	out, err := l.runRemote(j.host.machine, 0, append([]string{prog}, j.args...)...)
+	out, err := l.runRemoteDir(m, dir, 0, append([]string{prog}, j.args...)...)
 	if err != nil {
 		l.log.Printf("%s: %s", j, err)
 		return
@@ -276,19 +326,92 @@ func (r *reporter) start(l *Lab) {
 	l.report.writeStat(l) // in case it was 100% cached
 	l.log.Printf("[0/%d 0s] reused %d cached runs; starting new runs", r.jobsTotal, r.jobsCached)
 	r.started = time.Now()
+
+	if r.jobsTotal == 0 || !isTTY(os.Stderr) {
+		return
+	}
+
+	// One bar per host with outstanding (non-cached) work.
+	// m.jobs only contains non-cached jobs by construction (runAll).
+	perHost := make(map[*host]int)
+	for _, m := range l.machines {
+		for _, j := range m.jobs {
+			perHost[j.host]++
+		}
+	}
+	width := 0
+	for _, h := range l.hosts {
+		if perHost[h] > 0 && len(h.name) > width {
+			width = len(h.name)
+		}
+	}
+
+	r.progress = mpb.New(mpb.WithOutput(os.Stderr), mpb.WithWidth(40))
+	// Route log output through mpb so log lines appear above the bars and
+	// the bars are repainted afterwards.
+	log.SetOutput(r.progress)
+	r.bars = make(map[*host]*mpb.Bar)
+	for _, h := range l.hosts {
+		n := perHost[h]
+		if n == 0 {
+			continue
+		}
+		r.bars[h] = r.progress.New(int64(n), mpb.BarStyle(),
+			mpb.PrependDecorators(
+				decor.Name(fmt.Sprintf("%-*s ", width, h.name)),
+				decor.CountersNoUnit("%d/%d "),
+			),
+			mpb.AppendDecorators(
+				decor.Percentage(),
+				decor.OnComplete(decor.AverageETA(decor.ET_STYLE_GO, decor.WC{W: 7, C: decor.DSyncSpace}), "  done "),
+			),
+		)
+	}
+}
+
+// finish drains the progress bars (filling or aborting any that are still
+// running) and restores log output to its original destination.
+func (r *reporter) finish() {
+	if r.progress == nil {
+		return
+	}
+	for _, bar := range r.bars {
+		if !bar.Completed() {
+			bar.Abort(false)
+		}
+	}
+	r.progress.Wait()
+	log.SetOutput(os.Stderr)
+	r.progress = nil
+}
+
+// isTTY reports whether f is a character device (terminal), so we can avoid
+// drawing progress bars when stderr is redirected to a pipe or file.
+func isTTY(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 func (r *reporter) done(l *Lab, j *job) {
 	// Hold the lock for the raw output too: jobs on different machines
 	// finish concurrently, and their blocks must not interleave.
-	r.mu.Lock()
-	fmt.Fprintf(r.rawOut, "# %s\n\nhost: %s\ncommit: %s\n", j, j.host.name, j.commit)
-	if j.exe != nil && j.exe.seed != 0 {
-		fmt.Fprintf(r.rawOut, "randlayout: %d\n", j.exe.seed)
+	// Phase 0 includes a 1x benchmark smoke run whose output would
+	// otherwise show up to benchstat as real samples; only reps go to rawOut.
+	if j.phase > 0 {
+		r.mu.Lock()
+		// Reset cpu/goos/goarch/pkg explicitly: benchfmt configuration keys are
+		// sticky across sections, so e.g. an amd64 section's "cpu: Intel..."
+		// would otherwise leak into a following arm64 section that doesn't
+		// emit its own cpu: line, making benchstat warn that benchmarks vary
+		// in cpu within a single (host, commit) group.
+		fmt.Fprintf(r.rawOut, "# %s\n\nhost: %s\ncommit: %s\ncpu:\ngoos:\ngoarch:\npkg:\n", j, j.host.name, j.commit)
+		if j.exe != nil && j.exe.seed != 0 {
+			fmt.Fprintf(r.rawOut, "randlayout: %d\n", j.exe.seed)
+		}
+		fmt.Fprintf(r.rawOut, "\n%s\n", j.out)
+		r.recordLayout(j)
+		r.mu.Unlock()
 	}
-	fmt.Fprintf(r.rawOut, "\n%s\n", j.out)
-	r.recordLayout(j)
-	r.mu.Unlock()
 
 	// Cached runs are reported before r.start, when there is nothing to
 	// update yet. Their samples are recorded above all the same.
@@ -301,6 +424,9 @@ func (r *reporter) done(l *Lab, j *job) {
 	r.jobsDone++
 	r.writeStat(l)
 
+	if bar := r.bars[j.host]; bar != nil {
+		bar.Increment()
+	}
 	l.log.Printf("[%d/%d %v] %s done", r.jobsDone, r.jobsTotal, time.Since(r.started).Round(time.Second), j)
 }
 
@@ -444,33 +570,40 @@ func median(xs []float64) float64 {
 }
 
 func (r *reporter) writeStat(l *Lab) {
-	stats, err := l.runLocal(0, r.statCmd...)
-	if err != nil {
-		l.log.Print(err)
-		return
-	}
-	r.stats = stats
-
-	if len(l.Commits) == 2 {
-		txt, err := l.runLocal(0, stringList("benchstat", "-format=csv", r.statCmd[1:])...)
+	var stats, data strings.Builder
+	for _, sc := range r.statCmds {
+		out, err := l.runLocal(0, sc.args...)
 		if err != nil {
 			l.log.Print(err)
 			return
 		}
-		tab, err := csvToTable(txt)
-		if err != nil {
-			l.log.Print(err)
-			return
+		if sc.pair {
+			txt, err := l.runLocal(0, stringList("benchstat", "-format=csv", sc.args[1:])...)
+			if err != nil {
+				l.log.Print(err)
+				return
+			}
+			tab, err := csvToTable(txt)
+			if err != nil {
+				l.log.Print(err)
+				return
+			}
+			out += "\n" + tab
 		}
-		r.stats += "\n" + tab
+		if stats.Len() > 0 {
+			stats.WriteString("\n")
+			data.WriteString("\n")
+		}
+		stats.WriteString(out)
+		fmt.Fprintf(&data, "# %s\n\n%s", strings.Join(sc.args, " "), out)
 	}
+	r.stats = stats.String()
 
 	// Write benchstat file.
 	// Remove before WriteFile makes tail -F see the file as worth reprinting anew.
-	data := fmt.Appendf(nil, "# %s\n\n%s", strings.Join(r.statCmd, " "), r.stats)
-	data = append(data, r.layoutNotes()...)
+	data.WriteString(r.layoutNotes())
 	l.fs.Remove(r.statFile)
-	if err := l.fs.WriteFile(r.statFile, data, 0666); err != nil {
+	if err := l.fs.WriteFile(r.statFile, []byte(data.String()), 0666); err != nil {
 		l.log.Print(err)
 	}
 }
