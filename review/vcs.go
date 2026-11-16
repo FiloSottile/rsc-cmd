@@ -444,6 +444,11 @@ type Repo interface {
 	// Changes returns the changes available for review, newest first.
 	Changes() ([]*Change, error)
 
+	// Stack returns the changes the working copy is built on, newest
+	// first: the current change and the pending changes below it. It is
+	// Changes without the branches off to the side.
+	Stack() ([]*Change, error)
+
 	// Commit returns the metadata for a single revision.
 	Commit(rev string) (*Change, error)
 

@@ -66,6 +66,11 @@ func (r *gitRepo) Changes() ([]*Change, error) {
 	return changes, nil
 }
 
+// Stack returns the same changes as Changes. What is pending in git is
+// what HEAD has that the upstream does not, so all of it is already below
+// the working tree, and another branch's commits were never listed.
+func (r *gitRepo) Stack() ([]*Change, error) { return r.Changes() }
+
 // upstream returns the remote whose refs say what has landed: the one the
 // current branch tracks, which is what git itself means by upstream and
 // what git push and git pull go to.

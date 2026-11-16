@@ -110,7 +110,19 @@ func (r *jjRepo) pending() string {
 // Changes returns the pending commits, newest first. In jj the working copy
 // is itself a commit, so uncommitted work appears here without a special case.
 func (r *jjRepo) Changes() ([]*Change, error) {
-	out, err := r.jj("log", "-r", r.pending(), "--no-graph", "-T", jjLogTemplate)
+	return r.changes(r.pending())
+}
+
+// Stack returns the pending commits the working copy is built on, itself
+// included, newest first. Every parent of a merge is followed, so a
+// working copy that merges several branches is built on all of them.
+func (r *jjRepo) Stack() ([]*Change, error) {
+	return r.changes("(" + r.pending() + ") & ::@")
+}
+
+// changes returns the commits a revset names, newest first.
+func (r *jjRepo) changes(revset string) ([]*Change, error) {
+	out, err := r.jj("log", "-r", revset, "--no-graph", "-T", jjLogTemplate)
 	if err != nil {
 		return nil, err
 	}

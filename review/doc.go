@@ -338,7 +338,10 @@ The command-line mode exists so that an agent can take part in a review.
 
 prints the unresolved comment threads, each with its number, the file and
 line it is attached to, the code it was written against, and the comments
-themselves. Published comments only: drafts are the reviewer's unfinished
+themselves. They are the threads on the current change and on the pending
+changes it is built on; comments on other branches are about code that is
+not checked out, and are left out. Naming a change prints the threads on
+that change alone. Published comments only: drafts are the reviewer's unfinished
 thoughts, and -drafts is required to see them. The -all flag includes
 resolved threads, -s limits the output to one snapshot, and -c sets how
 much context to show.

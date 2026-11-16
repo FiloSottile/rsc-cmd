@@ -579,6 +579,65 @@ func TestJJPendingAll(t *testing.T) {
 	}
 }
 
+// TestJJStack checks that the stack is the working copy and what it is
+// built on, and not a branch beside it. In jj every pending commit is
+// listed whatever is checked out, so unlike in git the two differ.
+func TestJJStack(t *testing.T) {
+	dir := newJJRepo(t)
+	r, _ := OpenRepo(dir)
+
+	rev := func(subject string) string {
+		t.Helper()
+		changes, err := r.Changes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range changes {
+			if c.Subject == subject {
+				return c.Rev
+			}
+		}
+		t.Fatalf("no change %q", subject)
+		return ""
+	}
+	stack := func() string {
+		t.Helper()
+		changes, err := r.Stack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var subjects []string
+		for _, c := range changes {
+			subjects = append(subjects, c.Subject)
+		}
+		slices.Sort(subjects)
+		return strings.Join(subjects, " ")
+	}
+
+	// Two branches on one base, the second of them checked out.
+	do(t, dir, "jj", "describe", "-m", "base")
+	write(t, dir, "base.txt", "base\n")
+	do(t, dir, "jj", "new", "-m", "left")
+	write(t, dir, "left.txt", "left\n")
+	do(t, dir, "jj", "new", "-m", "right", rev("base"))
+	write(t, dir, "right.txt", "right\n")
+	if got := stack(); got != "base right" {
+		t.Errorf("stack = %q, want base and right", got)
+	}
+
+	// A merge is built on everything it merges.
+	do(t, dir, "jj", "new", "-m", "merge", rev("left"), rev("right"))
+	if got := stack(); got != "base left merge right" {
+		t.Errorf("stack of a merge = %q, want all four", got)
+	}
+
+	// Moving back down leaves what was above out of it.
+	do(t, dir, "jj", "edit", rev("left"))
+	if got := stack(); got != "base left" {
+		t.Errorf("stack = %q, want base and left", got)
+	}
+}
+
 // TestJJChangeIDStable is the case git cannot handle without a Change-Id
 // trailer: rewriting the commit keeps the change ID, so comments stay put.
 func TestJJChangeIDStable(t *testing.T) {
