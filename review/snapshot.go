@@ -387,6 +387,22 @@ func (v *View) LatestN() int {
 	return v.Snapshots[len(v.Snapshots)-1].N
 }
 
+// Behind returns the newest snapshot when the change has moved on since it
+// was taken, and nil otherwise. The commit message and the stack shown
+// beside a change are read from the repository as it is now, while the
+// diffs are of snapshots, so a change that is behind shows two different
+// commits on one page.
+func (v *View) Behind() *Snapshot {
+	if v.Change.Working || len(v.Snapshots) == 0 {
+		return nil
+	}
+	latest := v.Snapshots[len(v.Snapshots)-1]
+	if latest.Rev == v.Change.Rev {
+		return nil
+	}
+	return latest
+}
+
 // CanComment reports whether comments can be written against this view.
 // The uncommitted working tree has no snapshot for them to attach to.
 func (v *View) CanComment() bool { return v.Target != nil }

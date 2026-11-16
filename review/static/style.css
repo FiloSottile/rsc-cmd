@@ -144,6 +144,7 @@ main { padding: 16px; }
 }
 body.scrolled .pagehead:has(.pageactions) { border-bottom-color: var(--gray-300); }
 .pageactions { display: flex; gap: 8px; align-items: center; }
+
 .byline { color: var(--gray-700); margin-top: 3px; }
 .empty, .note { color: var(--gray-700); padding: 12px 0; }
 .note {
@@ -171,6 +172,15 @@ button.primary {
 	border-color: var(--gerrit-blue-light);
 }
 button.primary:hover { background: #0d47a1; }
+/* The Snapshot button of a change that has moved on since its newest
+ * snapshot, whose diffs are no longer of the commit the rest of the page
+ * describes. */
+button.behind {
+	background: var(--red-700);
+	color: #fff;
+	border-color: var(--red-700);
+}
+button.behind:hover { background: #a50e0e; }
 /* A button whose form is posting: it says what it is doing, and says that
  * it is still doing it. */
 button.busy, button.busy:hover {

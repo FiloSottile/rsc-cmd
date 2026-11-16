@@ -13,7 +13,11 @@
       <form method="post" action="{{.RepoURL}}/snapshot">
         <input type="hidden" name="key" value="{{.Key}}">
         <input type="hidden" name="return" value="{{.SelfURL}}">
+        {{with .Behind}}
+        <button type="submit" class="behind" data-busy="Snapshotting…" title="The change has moved on since Snapshot {{.N}}, which the diffs show. Record a snapshot (G)">Snapshot</button>
+        {{else}}
         <button type="submit" data-busy="Snapshotting…" title="Record a snapshot (G)">Snapshot</button>
+        {{end}}
       </form>
       {{end}}
     </div>

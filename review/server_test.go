@@ -2595,3 +2595,25 @@ func TestBodyHTML(t *testing.T) {
 		}
 	}
 }
+
+// TestBehindSnapshotButton checks that a change amended since its newest
+// snapshot lights its Snapshot button, until it is snapshotted again.
+func TestBehindSnapshotButton(t *testing.T) {
+	s, r, dir := newTestServer(t)
+	page := repoURL(t, r, "/c/Itest1")
+	if body := mustGet(t, s, page); strings.Contains(body, `class="behind"`) {
+		t.Fatalf("a change that has not moved lights its Snapshot button:\n%s", body)
+	}
+
+	write(t, dir, "a.go", "package main\n\nfunc main() {\n\tprintln(\"more\")\n}\n")
+	do(t, dir, "git", "add", ".")
+	do(t, dir, "git", "commit", "-q", "--amend", "--no-edit")
+	if body := mustGet(t, s, page); !strings.Contains(body, `class="behind"`) {
+		t.Errorf("an amended change does not light its Snapshot button:\n%s", body)
+	}
+
+	post(t, s, repoURL(t, r, "/snapshot"), url.Values{"key": {"Itest1"}})
+	if body := mustGet(t, s, page); strings.Contains(body, `class="behind"`) {
+		t.Errorf("the Snapshot button is still lit after a snapshot:\n%s", body)
+	}
+}

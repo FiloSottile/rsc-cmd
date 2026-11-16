@@ -128,6 +128,10 @@ command is harmless. It is not quite a no-op: it still settles the
 reviewed marks, which is what to reach for when they look out of date.
 Snapshots are numbered from 1 within each change.
 
+The diffs are of snapshots, but the commit message and stack shown beside
+them are of the change as it is now. When the change has moved on since its
+newest snapshot, its Snapshot button turns red.
+
 Any two snapshots can be compared. The base selector at the top of a
 change chooses what the diff is against: the commit's parent, which is
 the whole change, or an earlier snapshot, which is just what has happened
