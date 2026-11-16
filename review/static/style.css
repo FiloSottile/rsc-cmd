@@ -105,6 +105,11 @@ h3 { font-size: 13px; font-weight: 500; margin: 0 0 6px; color: var(--gray-700);
 	padding: 3px 9px;
 	font-family: var(--font);
 }
+.linkish[aria-pressed="true"] {
+	background: var(--blue-50);
+	border-color: var(--blue-700);
+	color: var(--blue-700);
+}
 
 /* ---- page furniture ---- */
 

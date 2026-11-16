@@ -723,6 +723,8 @@
 		if (x) { e.preventDefault(); actions.toggleAllInlineDiffs(); return; }
 		const s = e.target.closest("#showrebase");
 		if (s) { e.preventDefault(); toggleRebaseFiles(); return; }
+		const t = e.target.closest("#hidetests");
+		if (t) { e.preventDefault(); setHideTests(t.getAttribute("aria-pressed") !== "true"); return; }
 		// Clicking a row moves the cursor there. Anywhere in the bar of a
 		// change opens it: the title is a small target for something the
 		// whole row stands for. The bar of a file shows or hides its diff
@@ -768,27 +770,69 @@
 		markBusy(form.querySelector('button[type="submit"]'));
 	});
 
-	// The filter box hides rows that do not match, like Gerrit's search.
+	// The filter box hides rows that do not match, like Gerrit's search,
+	// and the button beside it hides the files that are tests rather than
+	// the code under test. A row has to pass both to be shown.
 	const search = document.getElementById("search");
-	if (search) {
-		search.addEventListener("input", function () {
-			const q = search.value.toLowerCase();
-			document.querySelectorAll("tr.item").forEach(function (row) {
-				const hay = (row.dataset.filter || "").toLowerCase();
-				row.hidden = q !== "" && !hay.includes(q);
-			});
-			// The graph draws lines from a change to the change it sits on,
-			// which a filter can hide, so it stands aside until the list is
-			// whole again rather than pointing at rows that are not there.
-			document.querySelectorAll("table.withgraph").forEach(function (t) {
-				t.classList.toggle("filtered", q !== "");
-			});
-			cursor = -1;
-		});
+	const hidetests = document.getElementById("hidetests");
+
+	// The choice to hide tests outlives the page: it is a way of reading
+	// changes, not something to set again on every one.
+	const hideTestsKey = "review.hidetests";
+
+	// isTestFile reports whether a path is a Go test file or sits in a
+	// testdata directory.
+	function isTestFile(path) {
+		return path.endsWith("_test.go") || ("/" + path).includes("/testdata/");
 	}
 
-	// goFile follows one of the diff page's neighbour links, or goes up to
-	// the file list when there is no neighbour that way.
+	function applyFilter() {
+		const q = search ? search.value.toLowerCase() : "";
+		const noTests = hidetests && hidetests.getAttribute("aria-pressed") === "true";
+		let tests = 0;
+		document.querySelectorAll("tr.item").forEach(function (row) {
+			const hay = (row.dataset.filter || "").toLowerCase();
+			const test = noTests && isTestFile(row.dataset.file || "");
+			if (test) tests++;
+			row.hidden = test || (q !== "" && !hay.includes(q));
+			// A diff shown inline goes wherever its file does.
+			const next = row.nextElementSibling;
+			if (next && next.classList.contains("inlinerow")) next.hidden = row.hidden;
+		});
+		// The button says how much it is holding back, so that a file
+		// gone from the list is not a mystery.
+		if (hidetests) {
+			hidetests.textContent = noTests ? "Hiding " + tests + " test file" + (tests === 1 ? "" : "s") : "Hide tests";
+		}
+		// The graph draws lines from a change to the change it sits on,
+		// which a filter can hide, so it stands aside until the list is
+		// whole again rather than pointing at rows that are not there.
+		document.querySelectorAll("table.withgraph").forEach(function (t) {
+			t.classList.toggle("filtered", q !== "");
+		});
+		cursor = -1;
+	}
+
+	function setHideTests(on) {
+		if (!hidetests) return;
+		hidetests.setAttribute("aria-pressed", on ? "true" : "false");
+		// Storage can be turned off, which costs only the remembering.
+		try { localStorage.setItem(hideTestsKey, on ? "1" : ""); } catch (e) {}
+		document.querySelectorAll("tr.item.cursor").forEach((r) => r.classList.remove("cursor"));
+		applyFilter();
+		setCursor(0, false);
+	}
+
+	if (search) search.addEventListener("input", applyFilter);
+	if (hidetests) {
+		let on = false;
+		try { on = localStorage.getItem(hideTestsKey) === "1"; } catch (e) {}
+		if (on) {
+			hidetests.setAttribute("aria-pressed", "true");
+			applyFilter();
+		}
+	}
+
 	function goFile(id) {
 		const a = document.getElementById(id) || document.getElementById("filelistlink");
 		if (a) go(a.href);

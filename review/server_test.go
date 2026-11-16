@@ -1690,6 +1690,15 @@ func TestInlineDiffURL(t *testing.T) {
 	if !strings.Contains(body, `id="expandall"`) {
 		t.Error("no Expand all button on the change page")
 	}
+
+	// The button that hides tests sits by the filter box, on this page
+	// only: nowhere else lists files.
+	if !strings.Contains(body, `id="hidetests"`) {
+		t.Error("no Hide tests button on the change page")
+	}
+	if list := mustGet(t, s, "/"+r.Name); strings.Contains(list, `id="hidetests"`) {
+		t.Error("Hide tests button on the change list, which has no files to hide")
+	}
 }
 
 // TestRebasePresentation checks the two things the pages say about edits a
