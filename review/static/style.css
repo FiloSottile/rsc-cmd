@@ -54,6 +54,9 @@
 	--font: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 	--mono: "Roboto Mono", "SF Mono", Menlo, Consolas, monospace;
 	--border: 1px solid var(--gray-300);
+
+	/* How tall the top bar is, for what is pinned beneath it. */
+	--topbar-height: 42px;
 }
 
 * { box-sizing: border-box; }
@@ -79,6 +82,8 @@ h3 { font-size: 13px; font-weight: 500; margin: 0 0 6px; color: var(--gray-700);
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	box-sizing: border-box;
+	height: var(--topbar-height);
 	padding: 8px 16px;
 	border-bottom: var(--border);
 	background: var(--gray-50);
@@ -122,6 +127,22 @@ main { padding: 16px; }
 	gap: 16px;
 	margin-bottom: 12px;
 }
+/* A page head with buttons in it stays pinned under the top bar, so that
+   publishing or approving is never a scroll back to the top away. It
+   reaches out over the padding of the page to make a band the whole width
+   of the window, which is what the text scrolling under it needs. Half of
+   its top padding slides under the top bar before it stops: the gap that
+   sets a heading off from the bar is more than a pinned band wants. */
+.pagehead:has(.pageactions) {
+	position: sticky;
+	top: calc(var(--topbar-height) - 8px);
+	z-index: 9;
+	margin: -16px -16px 3px;
+	padding: 16px 16px 8px;
+	background: #fff;
+	border-bottom: 1px solid transparent;
+}
+body.scrolled .pagehead:has(.pageactions) { border-bottom-color: var(--gray-300); }
 .pageactions { display: flex; gap: 8px; align-items: center; }
 .byline { color: var(--gray-700); margin-top: 3px; }
 .empty, .note { color: var(--gray-700); padding: 12px 0; }

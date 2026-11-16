@@ -589,10 +589,9 @@
 	// consequences off screen, which is the one place a diff is no use.
 	function scrollChunk(row) {
 		if (!row) return;
-		// The top bar is pinned over the page, so the top of the page is
-		// where the bar ends rather than where the document begins.
-		const bar = document.querySelector(".topbar");
-		const barH = bar ? bar.getBoundingClientRect().height : 0;
+		// The bars pinned over the page are where the top of it is,
+		// rather than where the document begins.
+		const barH = pinnedHeight();
 		const margin = barH + topLines * lineHeight();
 		const at = row.getBoundingClientRect().top;
 		// Near enough already: below the bar and no more than topLines down.
@@ -604,6 +603,37 @@
 		const max = Math.max(document.documentElement.scrollHeight - window.innerHeight, 0);
 		window.scrollTo(0, Math.min(Math.max(window.scrollY + at - margin, 0), max));
 	}
+
+	// pinnedHeight is how much of the top of the window is taken by the
+	// bars that stay put while the page scrolls under them: the top bar,
+	// and under it the head of a page that has buttons to keep in reach.
+	function pinnedHeight() {
+		let h = 0;
+		for (const el of document.querySelectorAll(".topbar, .pagehead")) {
+			const style = getComputedStyle(el);
+			if (style.position !== "sticky") continue;
+			h = Math.max(h, parseFloat(style.top) + el.getBoundingClientRect().height);
+		}
+		return h;
+	}
+
+	// Scrolling something into view has to bring it out from under those
+	// bars, not merely into the window, and the browser will do that for
+	// every kind of scroll if it is told how deep they are. The page head
+	// grows when a long subject wraps, so the depth follows the window.
+	function notePinned() {
+		document.documentElement.style.scrollPaddingTop = pinnedHeight() + "px";
+	}
+	window.addEventListener("resize", notePinned);
+	notePinned();
+
+	// The pinned page head draws a line under itself only once there is
+	// something scrolled beneath it to be set apart from.
+	function noteScrolled() {
+		document.body.classList.toggle("scrolled", window.scrollY > 0);
+	}
+	window.addEventListener("scroll", noteScrolled, { passive: true });
+	noteScrolled();
 
 	// A line is one row of the diff, whose height the stylesheet sets; ask
 	// for it rather than writing the number down here too.
