@@ -225,6 +225,9 @@ table.changelist > tbody > tr > td, table.filelist > tbody > tr > td {
 	border-bottom: var(--border);
 	vertical-align: top;
 }
+/* A file row mixes fonts and sizes, from the monospace status letter to the
+   counts' chips, whose text only lines up when the cells share a baseline. */
+table.filelist > tbody > tr.item > td { vertical-align: baseline; }
 tr.item.cursor > td { background: var(--blue-50); }
 tr.item.cursor > td:first-child { box-shadow: inset 3px 0 0 var(--focused-line-outline-color); }
 tr.item:hover > td { background: var(--gray-50); }
