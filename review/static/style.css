@@ -544,6 +544,15 @@ table.diff {
 	border: var(--border);
 }
 col.numcol { width: 6ch; }
+/* While a selection is being made in one pane of a side-by-side diff (see
+   keys.js), the other pane, and anything spanning both, stays out of it.
+   A row of code has the left pane in its first two cells; a row of threads
+   has it in its first. */
+table.diff[data-selside="left"] tr.diffrow > td:nth-child(n+3),
+table.diff[data-selside="left"] tr.threadrow > td:nth-child(n+2),
+table.diff[data-selside="right"] tr.diffrow > td:nth-child(-n+2),
+table.diff[data-selside="right"] tr.threadrow > td:first-child,
+table.diff[data-selside] td.skipcell { user-select: none; }
 table.diff td { padding: 0; vertical-align: top; }
 
 td.num {

@@ -506,6 +506,23 @@
 		return { text: lines.map((l) => l.text).join("\n"), last: lines[lines.length - 1] };
 	}
 
+	// A drag that starts in one pane of a side-by-side diff selects only
+	// that pane, so that what is highlighted and what is copied is one
+	// version of the code rather than the two interleaved line by line.
+	// The other pane is made unselectable for as long as the table
+	// remembers the side, which is until the next press elsewhere in it.
+	document.addEventListener("mousedown", function (e) {
+		if (e.button !== 0) return;
+		const cell = e.target.closest && e.target.closest("table.diff:not(.unified) td.code");
+		const table = cell ? cell.closest("table.diff") : null;
+		document.querySelectorAll("table.diff[data-selside]").forEach((t) => {
+			if (t !== table) delete t.dataset.selside;
+		});
+		if (!table) return;
+		const cells = Array.from(cell.parentElement.querySelectorAll(":scope > td.code"));
+		table.dataset.selside = cells.indexOf(cell) === 0 ? "left" : "right";
+	});
+
 	// commentOnSelection opens a comment on the last selected line of a
 	// diff, starting it with the selected code as a fenced block, and
 	// reports whether there was a selection to do that with.
