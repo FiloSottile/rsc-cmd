@@ -288,6 +288,9 @@ Because one implies the other, the change list shows the LGTM chip in
 place of the reviewed chip rather than beside it, which would say the same
 thing twice on every row.
 
+Pressing it also publishes the change's drafts, as a Gerrit vote sends the
+drafts along with it: the comments are part of what the LGTM says.
+
 Which snapshot carries it is shown in the change's own snapshot list, as a
 chip on that snapshot's line. The mark belongs to a snapshot rather than to
 the change, so where it sits is the whole of what it says: the same button

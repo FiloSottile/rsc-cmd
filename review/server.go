@@ -2071,7 +2071,12 @@ func (s *server) lgtm(w http.ResponseWriter, req *http.Request, r *Review) error
 		if err := r.SpreadMarks(snap.Key); err != nil {
 			return err
 		}
-		// The reviewed buttons all over the page have just changed.
+		// An LGTM goes out with the comments that came with it, as a
+		// Gerrit vote does.
+		if _, err := r.DB.Publish(r.Root(), snap.Key); err != nil {
+			return err
+		}
+		// The reviewed buttons and the publish button have just changed.
 		w.Header().Set("HX-Refresh", "true")
 	}
 	return tmpl.ExecuteTemplate(w, "lgtmbutton", lgtmArg(r.Name, id, on))

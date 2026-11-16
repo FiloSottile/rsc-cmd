@@ -1550,6 +1550,10 @@ func TestLGTM(t *testing.T) {
 		t.Error("LGTM is lit before it was pressed")
 	}
 
+	post(t, s, repoURL(t, r, "/f/comment"), url.Values{
+		"key": {"Itest1"}, "f": {"a.go"}, "side": {"new"}, "line": {"1"}, "body": {"a draft"},
+	})
+
 	id := strconv.FormatInt(snaps[0].ID, 10)
 	w := post(t, s, repoURL(t, r, "/f/lgtm?snapshot=")+id+"&on=1", nil)
 	if w.Code != http.StatusOK {
@@ -1560,6 +1564,9 @@ func TestLGTM(t *testing.T) {
 	}
 	if ok, _ := r.DB.SnapshotLGTM(snaps[0].ID); !ok {
 		t.Error("LGTM not recorded")
+	}
+	if threads, _ := r.DB.Threads(r.Root(), "Itest1"); threads[0].Comments[0].Draft {
+		t.Error("LGTM did not publish the change's drafts")
 	}
 	if body = mustGet(t, s, repoURL(t, r, "/c/Itest1")); !strings.Contains(body, "lgtm on") {
 		t.Error("LGTM is not lit after reload")
