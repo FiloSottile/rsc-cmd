@@ -278,17 +278,25 @@
 			const row = currentRow() || setCursor(0);
 			if (!row) return;
 			const next = row.nextElementSibling;
-			if (next && next.classList.contains("inlinerow")) { next.remove(); return; }
+			if (next && next.classList.contains("inlinerow")) {
+				next.remove();
+				setExpandLabel(!!document.querySelector("tr.inlinerow"));
+				return;
+			}
 			if (!row.dataset.inline) return;
 			fetch(row.dataset.inline)
 				.then((r) => r.text())
 				.then((html) => {
+					// A second click can ask again before the first answer lands.
+					const shown = row.nextElementSibling;
+					if (shown && shown.classList.contains("inlinerow")) return;
 					const tr = document.createElement("tr");
 					tr.className = "inlinerow";
 					tr.innerHTML = '<td colspan="4"></td>';
 					tr.firstChild.innerHTML = html;
 					row.after(tr);
 					if (window.htmx) htmx.process(tr);
+					setExpandLabel(true);
 				});
 		},
 
@@ -640,15 +648,19 @@
 		if (x) { e.preventDefault(); actions.toggleAllInlineDiffs(); return; }
 		const s = e.target.closest("#showrebase");
 		if (s) { e.preventDefault(); toggleRebaseFiles(); return; }
-		// Clicking a row moves the cursor there, and anywhere in the bar
-		// of a change or a file opens it: the title is a small target for
-		// something the whole row stands for. Controls inside the row do
-		// their own thing.
+		// Clicking a row moves the cursor there. Anywhere in the bar of a
+		// change opens it: the title is a small target for something the
+		// whole row stands for. The bar of a file shows or hides its diff
+		// in place instead, leaving the name as the way to its own page.
+		// Controls inside the row do their own thing.
 		const row = e.target.closest("tr.item, tr.diffrow");
 		if (!row) return;
 		const i = rows().indexOf(row);
 		if (i >= 0) setCursor(i, false);
-		if (row.dataset.href && !e.target.closest("a, button, input, label, select, textarea")) {
+		if (e.target.closest("a, button, input, label, select, textarea")) return;
+		if (row.classList.contains("filerow")) {
+			if (i >= 0) actions.toggleInlineDiff();
+		} else if (row.dataset.href) {
 			go(row.dataset.href);
 		}
 	});
