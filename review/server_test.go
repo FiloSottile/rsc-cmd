@@ -360,14 +360,18 @@ func TestServerAgentCommentIsDistinct(t *testing.T) {
 
 func TestServerPublish(t *testing.T) {
 	s, r, _ := newTestServer(t)
-	post(t, s, repoURL(t, r, "/f/comment"), url.Values{
+	w := post(t, s, repoURL(t, r, "/f/comment"), url.Values{
 		"key": {"Itest1"}, "f": {"a.go"}, "side": {"new"}, "line": {"1"}, "body": {"a draft"},
 	})
+	// The new thread brings the button with it, so it shows without a reload.
+	if body := w.Body.String(); !strings.Contains(body, `<template>`) || !strings.Contains(body, "Publish 1 Draft") {
+		t.Errorf("new comment response has no out-of-band publish button:\n%s", body)
+	}
 
 	if body := mustGet(t, s, repoURL(t, r, "/c/Itest1")); !strings.Contains(body, "Publish 1 Draft") {
 		t.Errorf("file list has no publish button:\n%s", body)
 	}
-	w := post(t, s, repoURL(t, r, "/publish"), url.Values{"key": {"Itest1"}, "return": {repoURL(t, r, "/c/Itest1")}})
+	w = post(t, s, repoURL(t, r, "/publish"), url.Values{"key": {"Itest1"}, "return": {repoURL(t, r, "/c/Itest1")}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("publish = %d: %s", w.Code, w.Body.String())
 	}

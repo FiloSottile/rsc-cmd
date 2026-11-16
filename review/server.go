@@ -1711,7 +1711,7 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request, r *Review) er
 		return s.renderThread(w, req, r, n)
 	}
 
-	_, v, _, err := s.fragPage(req, r)
+	ch, v, _, err := s.fragPage(req, r)
 	if err != nil {
 		return err
 	}
@@ -1733,13 +1733,24 @@ func (s *server) comment(w http.ResponseWriter, req *http.Request, r *Review) er
 	if err != nil {
 		return err
 	}
-	return tmpl.ExecuteTemplate(w, "threadrow", &threadFrag{
+	if err := tmpl.ExecuteTemplate(w, "threadrow", &threadFrag{
 		Thread:  t,
 		Repo:    r.Name,
 		Side:    side,
 		Unified: req.FormValue("unified") == "1",
 		User:    s.user,
-	})
+	}); err != nil {
+		return err
+	}
+	// The response is parsed as table rows, where a bare span would be
+	// thrown out of the table, so the out-of-band button travels inside a
+	// template, which htmx looks into for swaps.
+	io.WriteString(w, "<template>")
+	if err := s.publishButtonOOB(w, req, r, ch.Key); err != nil {
+		return err
+	}
+	io.WriteString(w, "</template>")
+	return nil
 }
 
 // anchorText returns the text of the line a new comment is attached to.
