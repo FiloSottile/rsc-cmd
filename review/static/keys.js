@@ -299,6 +299,7 @@
 					row.after(tr);
 					if (window.htmx) htmx.process(tr);
 					setExpandLabel(true);
+					notePinnedFiles();
 				});
 		},
 
@@ -641,10 +642,32 @@
 	// every kind of scroll if it is told how deep they are. The page head
 	// grows when a long subject wraps, so the depth follows the window.
 	function notePinned() {
-		document.documentElement.style.scrollPaddingTop = pinnedHeight() + "px";
+		const h = pinnedHeight() + "px";
+		document.documentElement.style.scrollPaddingTop = h;
+		// The stylesheet pins more under the bars, and has to know where
+		// they end to do it.
+		document.documentElement.style.setProperty("--pinned-height", h);
 	}
 	window.addEventListener("resize", notePinned);
 	notePinned();
+
+	// The row of a file whose diff is open inline is pinned under the bars
+	// by the stylesheet, which can only keep it there to the end of the
+	// table. It belongs to its diff, so the end of the diff pushes it up
+	// and away under the bars as it arrives.
+	function notePinnedFiles() {
+		const inline = document.querySelectorAll("tr.inlinerow");
+		if (!inline.length) return;
+		const top = pinnedHeight();
+		for (const diff of inline) {
+			const row = diff.previousElementSibling;
+			if (!row || diff.hidden) continue;
+			const room = diff.getBoundingClientRect().bottom - row.offsetHeight;
+			row.style.setProperty("--pin-top", Math.min(top, room) + "px");
+		}
+	}
+	window.addEventListener("scroll", notePinnedFiles, { passive: true });
+	window.addEventListener("resize", notePinnedFiles);
 
 	// The pinned page head draws a line under itself only once there is
 	// something scrolled beneath it to be set apart from.

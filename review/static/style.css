@@ -240,8 +240,25 @@ table.changelist > tbody > tr > td, table.filelist > tbody > tr > td {
 /* A file row mixes fonts and sizes, from the monospace status letter to the
    counts' chips, whose text only lines up when the cells share a baseline. */
 table.filelist > tbody > tr.item > td { vertical-align: baseline; }
+/* The row of a file whose diff is open inline stays pinned under the page
+   head for as long as the diff is on screen, so that the name of the file
+   being read and the button that marks it reviewed are always there. The
+   cells are pinned rather than the row, and draw their own rule, because
+   the borders of a collapsed table stay behind when a row is pinned.
+   A pinned cell would stay put to the end of the table, so the script
+   lowers --pin-top to carry the row off with the last of its diff. */
+tr.filerow > td { background: #fff; }
+table.filelist > tbody > tr.filerow:has(+ tr.inlinerow) > td {
+	position: sticky;
+	top: var(--pin-top, var(--pinned-height, 0px));
+	z-index: 8;
+	box-shadow: inset 0 -1px 0 var(--gray-300);
+}
 tr.item.cursor > td { background: var(--blue-50); }
 tr.item.cursor > td:first-child { box-shadow: inset 3px 0 0 var(--focused-line-outline-color); }
+table.filelist > tbody > tr.filerow.cursor:has(+ tr.inlinerow) > td:first-child {
+	box-shadow: inset 3px 0 0 var(--focused-line-outline-color), inset 0 -1px 0 var(--gray-300);
+}
 tr.item:hover > td { background: var(--gray-50); }
 .changelist .subject a, .filelist .name a { color: var(--gray-900); font-weight: 500; }
 .changelist .author, .changelist .when { color: var(--gray-700); }
@@ -837,6 +854,9 @@ tr.inlinerow > td { padding: 0 0 8px 28px; background: #fff; }
  * needs its own frame to read as one rather than running into the rows
  * above and below. */
 tr.inlinerow table.inlinediff { border: var(--border); margin-top: 4px; }
+/* Its lines scroll into view below the pinned row of their file, which
+ * the page's scroll padding does not count. */
+tr.inlinerow tr { scroll-margin-top: 36px; }
 
 /* The bar that appears when n or p runs off the end of a diff, telling
  * you that pressing it again moves to the next or previous file. */
