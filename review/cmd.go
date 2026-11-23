@@ -98,7 +98,7 @@ func currentLines(r *Review, t *Thread, snap *Snapshot) []string {
 		}
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(r.Root(), t.File))
+	data, err := os.ReadFile(filepath.Join(r.Repo.WorkDir(), t.File))
 	if err != nil {
 		return nil
 	}

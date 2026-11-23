@@ -438,8 +438,15 @@ type Repo interface {
 	// Kind returns "git" or "jj".
 	Kind() string
 
-	// Root returns the absolute path of the repository root.
+	// Root returns the absolute path of the repository root, which is
+	// the repository's identity: reviews are recorded under it.
 	Root() string
+
+	// WorkDir returns the absolute path of the working tree the
+	// repository was opened from. It is Root except in a secondary jj
+	// workspace, which has files of its own but shares its repository,
+	// and so its reviews, with the workspace Root names.
+	WorkDir() string
 
 	// Changes returns the changes available for review, newest first.
 	Changes() ([]*Change, error)
@@ -484,7 +491,7 @@ func OpenRepo(dir string) (Repo, error) {
 	// actually reads it; see jjRepo.jj.
 	if out, err := run(dir, "jj", "--ignore-working-copy", "root"); err == nil {
 		root := strings.TrimSpace(string(out))
-		return &jjRepo{root: root}, nil
+		return openJJRepo(root), nil
 	}
 	if out, err := run(dir, "git", "rev-parse", "--show-toplevel"); err == nil {
 		root := strings.TrimSpace(string(out))

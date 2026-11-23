@@ -258,7 +258,7 @@ func cmdSkill(args []string) {
 		if err != nil {
 			log.Fatal(err)
 		}
-		root = repo.Root()
+		root = repo.WorkDir()
 	}
 
 	// Which tools are set up is always a question about the home

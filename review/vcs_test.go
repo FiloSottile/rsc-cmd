@@ -1054,3 +1054,62 @@ func TestJJRootParent(t *testing.T) {
 		}
 	}
 }
+
+// TestJJWorkspace checks that a secondary workspace is the same repository
+// as the workspace it was added from: reviews recorded through either are
+// found from the other, a snapshot can be pinned from it, and the empty
+// commit each workspace sits on is nobody's change.
+func TestJJWorkspace(t *testing.T) {
+	dir := newJJRepo(t)
+	write(t, dir, "a.txt", "one\n")
+	do(t, dir, "jj", "describe", "-m", "first")
+	do(t, dir, "jj", "new")
+	ws := filepath.Join(t.TempDir(), "ws")
+	do(t, dir, "jj", "workspace", "add", "-r", "@-", ws)
+
+	main, err := OpenRepo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenRepo(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Root() != main.Root() {
+		t.Errorf("workspace Root = %q, want %q", r.Root(), main.Root())
+	}
+	if got, err := filepath.EvalSymlinks(r.WorkDir()); err != nil || got != evalSymlinks(t, ws) {
+		t.Errorf("workspace WorkDir = %q, want %q", r.WorkDir(), ws)
+	}
+	if r.(*jjRepo).opID() == "" {
+		t.Errorf("no operation ID from the workspace")
+	}
+
+	for _, repo := range []Repo{main, r} {
+		changes, err := repo.Changes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var real []*Change
+		for _, c := range changes {
+			if !c.Working {
+				real = append(real, c)
+			}
+		}
+		if len(real) != 1 || real[0].Subject != "first" {
+			t.Fatalf("from %s: changes = %v, want only %q", repo.WorkDir(), changes, "first")
+		}
+		if err := repo.Pin(refName(real[0].Key)+"/1", real[0].Rev); err != nil {
+			t.Errorf("from %s: Pin: %v", repo.WorkDir(), err)
+		}
+	}
+}
+
+func evalSymlinks(t *testing.T, path string) string {
+	t.Helper()
+	p, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

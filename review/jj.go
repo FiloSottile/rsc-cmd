@@ -24,6 +24,7 @@ const jjLogTemplate = `change_id ++ "\0" ++ commit_id ++ "\0" ++ ` +
 	`author.timestamp().format("%s") ++ "\0" ++ ` +
 	`if(current_working_copy, "1", "0") ++ "\0" ++ ` +
 	`if(empty, "1", "0") ++ "\0" ++ ` +
+	`if(current_working_copy || working_copies, "1", "0") ++ "\0" ++ ` +
 	`description ++ "\x01"`
 
 // jjDiffTemplate reports each changed file as a status character and the
@@ -32,9 +33,16 @@ const jjLogTemplate = `change_id ++ "\0" ++ commit_id ++ "\0" ++ ` +
 const jjDiffTemplate = `self.status_char() ++ "\0" ++ ` +
 	`self.source().path() ++ "\0" ++ self.target().path() ++ "\x01"`
 
-// A jjRepo is a jj repository.
+// A jjRepo is a jj repository, seen from one of its workspaces.
+//
+// A repository can have several workspaces, each a working copy of its
+// own on the one set of commits. Reviews belong to the commits, so every
+// workspace answers to the same root, and a comment left through one is
+// there to be read from another.
 type jjRepo struct {
-	root string
+	root    string // the workspace the repository itself lives in, which names it
+	dir     string // the workspace this is, where commands run
+	repoDir string // the repository's own directory, .jj/repo in root
 
 	// Whether the working copy has been snapshotted for this repository
 	// yet, which the first command does and the rest then skip. See jj.
@@ -53,8 +61,31 @@ type jjRepo struct {
 	clsBase string            // the URL those numbers live under
 }
 
-func (r *jjRepo) Kind() string { return "jj" }
-func (r *jjRepo) Root() string { return r.root }
+func (r *jjRepo) Kind() string    { return "jj" }
+func (r *jjRepo) Root() string    { return r.root }
+func (r *jjRepo) WorkDir() string { return r.dir }
+
+// openJJRepo returns the repository whose workspace is at dir.
+//
+// The workspace a repository was created in holds it, as the directory
+// .jj/repo. In every workspace added since, .jj/repo is instead a file
+// holding the path of that directory.
+func openJJRepo(dir string) *jjRepo {
+	r := &jjRepo{root: dir, dir: dir, repoDir: filepath.Join(dir, ".jj", "repo")}
+	data, err := os.ReadFile(r.repoDir)
+	if err != nil {
+		return r
+	}
+	target := strings.TrimSpace(string(data))
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, ".jj", target)
+	}
+	r.repoDir = filepath.Clean(target)
+	if jjDir := filepath.Dir(r.repoDir); filepath.Base(r.repoDir) == "repo" && filepath.Base(jjDir) == ".jj" {
+		r.root = filepath.Dir(jjDir)
+	}
+	return r
+}
 
 // jj runs a jj command in the repository.
 //
@@ -73,7 +104,7 @@ func (r *jjRepo) jj(args ...string) ([]byte, error) {
 	if r.snapshotted.Swap(true) {
 		args = append([]string{"--ignore-working-copy"}, args...)
 	}
-	return run(r.root, append([]string{"jj"}, args...)...)
+	return run(r.dir, append([]string{"jj"}, args...)...)
 }
 
 // jjPendingAll is the revset naming the commits to review, where the
@@ -100,7 +131,7 @@ const jjMutable = "mutable()"
 func (r *jjRepo) pending() string {
 	r.pendingOnce.Do(func() {
 		r.pendingRevset = jjMutable
-		if _, err := run(r.root, "jj", "config", "get", `revset-aliases."pendingall()"`); err == nil {
+		if _, err := run(r.dir, "jj", "config", "get", `revset-aliases."pendingall()"`); err == nil {
 			r.pendingRevset = jjPendingAll
 		}
 	})
@@ -212,7 +243,7 @@ var clCache sync.Map // repository root -> clAnswer
 // or several, as during a concurrent one — which reads as "do not trust
 // anything remembered about this repository".
 func (r *jjRepo) opID() string {
-	heads, err := os.ReadDir(filepath.Join(r.root, ".jj", "repo", "op_heads", "heads"))
+	heads, err := os.ReadDir(filepath.Join(r.repoDir, "op_heads", "heads"))
 	if err != nil || len(heads) != 1 {
 		return ""
 	}
@@ -248,7 +279,7 @@ func (r *jjRepo) readCLs() {
 // so that its own log templates can link to it. The alias holds a template
 // expression, which for a plain URL is the URL in quotes.
 func (r *jjRepo) gerritURL() string {
-	out, err := run(r.root, "jj", "config", "get", `template-aliases."gerriturl()"`)
+	out, err := run(r.dir, "jj", "config", "get", `template-aliases."gerriturl()"`)
 	if err != nil {
 		return ""
 	}
@@ -294,8 +325,8 @@ func (r *jjRepo) Commit(rev string) (*Change, error) {
 }
 
 func parseJJCommit(rec string) (*Change, error) {
-	f := strings.SplitN(rec, "\x00", 9)
-	if len(f) != 9 {
+	f := strings.SplitN(rec, "\x00", 10)
+	if len(f) != 10 {
 		return nil, fmt.Errorf("malformed jj log record %q", rec)
 	}
 	parent := zeroID
@@ -312,7 +343,8 @@ func parseJJCommit(rec string) (*Change, error) {
 	}
 	current := f[6] == "1"
 	empty := f[7] == "1"
-	msg := f[8]
+	workingCopy := f[8] == "1"
+	msg := f[9]
 	return &Change{
 		// jj change IDs are stable across amends by construction, which
 		// is exactly the identity comments need.
@@ -329,8 +361,10 @@ func parseJJCommit(rec string) (*Change, error) {
 		// of its own is not a change yet — it is where jj puts you between
 		// commands, and jj replaces it the moment you move on, abandoning it
 		// if nothing was ever recorded there. Snapshotting it would just
-		// leave a stranded row behind once jj does that.
-		Working: current && empty && strings.TrimSpace(msg) == "",
+		// leave a stranded row behind once jj does that. Every workspace
+		// has such a commit, and another workspace's is no more of a
+		// change than this one's.
+		Working: workingCopy && empty && strings.TrimSpace(msg) == "",
 	}, nil
 }
 
@@ -363,14 +397,15 @@ func (r *jjRepo) Content(rev, path string) ([]byte, error) {
 
 // Pin writes a git ref naming rev in the git repository backing the jj repo,
 // so that an amended-away commit survives garbage collection. It works for
-// both colocated and non-colocated repositories: .jj/repo/store/git_target
-// records where the backing git directory lives.
+// both colocated and non-colocated repositories, from any workspace:
+// store/git_target in the repository's directory records where the
+// backing git directory lives.
 func (r *jjRepo) Pin(name, rev string) error {
 	dir, err := r.gitDir()
 	if err != nil {
 		return err
 	}
-	_, err = run(r.root, "git", "--git-dir="+dir, "update-ref", pinRef+name, rev)
+	_, err = run(r.dir, "git", "--git-dir="+dir, "update-ref", pinRef+name, rev)
 	return err
 }
 
@@ -379,7 +414,7 @@ func (r *jjRepo) Pin(name, rev string) error {
 func (r *jjRepo) EnsureStableKey(rev string) (string, error) { return rev, nil }
 
 func (r *jjRepo) gitDir() (string, error) {
-	store := filepath.Join(r.root, ".jj", "repo", "store")
+	store := filepath.Join(r.repoDir, "store")
 	data, err := os.ReadFile(filepath.Join(store, "git_target"))
 	if err != nil {
 		return "", fmt.Errorf("finding git store for %s: %v", r.root, err)

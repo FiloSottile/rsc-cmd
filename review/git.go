@@ -26,8 +26,9 @@ type gitRepo struct {
 	root string
 }
 
-func (r *gitRepo) Kind() string { return "git" }
-func (r *gitRepo) Root() string { return r.root }
+func (r *gitRepo) Kind() string    { return "git" }
+func (r *gitRepo) Root() string    { return r.root }
+func (r *gitRepo) WorkDir() string { return r.root }
 
 // Changes returns the commits not reachable from the upstream remote,
 // newest first, preceded by the uncommitted working tree if it is dirty.
