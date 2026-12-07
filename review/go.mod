@@ -2,7 +2,10 @@ module rsc.io/cmd/review
 
 go 1.26.0
 
-require modernc.org/sqlite v1.56.0
+require (
+	modernc.org/sqlite v1.56.0
+	znkr.io/diff v1.1.4
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

@@ -14,7 +14,7 @@ import (
 
 // lcsLen returns the length of the longest common subsequence of a and b,
 // computed by dynamic programming. It is the reference against which the
-// Myers implementation is checked.
+// diff is checked.
 func lcsLen[T comparable](a, b []T) int {
 	prev := make([]int, len(b)+1)
 	cur := make([]int, len(b)+1)
@@ -579,5 +579,54 @@ func TestCollapseKeepsWantedRows(t *testing.T) {
 	// Without the request it is a single run, as before.
 	if plain := Collapse(rows, 3, nil); len(plain) >= len(got) {
 		t.Errorf("keeping a row did not show more: %d rows with, %d without", len(got), len(plain))
+	}
+}
+
+func TestDiffSlidesToBlockBoundary(t *testing.T) {
+	// Each insertion can be read as starting on more than one line,
+	// because it ends with the same line that precedes it or starts with
+	// the same line that follows it. Only one reading is the block that
+	// was added. The two cases lean opposite ways, so that neither
+	// preferring the earliest reading nor the latest gets both.
+	tests := []struct {
+		name     string
+		old, new string
+		want     []string
+	}{
+		{
+			name: "after a block",
+			old:  "func f() {\n\tif a {\n\t\treturn 1\n\t}\n\tx := 2\n\treturn x\n}\n",
+			new:  "func f() {\n\tif a {\n\t\treturn 1\n\t}\n\tif b {\n\t\treturn 3\n\t}\n\tx := 2\n\treturn x\n}\n",
+			want: []string{
+				`+ 5 "\tif b {" TOTAL`,
+				`+ 6 "\t\treturn 3" TOTAL`,
+				`+ 7 "\t}" TOTAL`,
+			},
+		},
+		{
+			name: "before a block",
+			old:  "var x int\n\n/*\n * C does c.\n */\nvoid C();\n",
+			new:  "var x int\n\n/*\n * B does b.\n */\nvoid B();\n\n/*\n * C does c.\n */\nvoid C();\n",
+			want: []string{
+				`+ 3 "/*" TOTAL`,
+				`+ 4 " * B does b." TOTAL`,
+				`+ 5 " */" TOTAL`,
+				`+ 6 "void B();" TOTAL`,
+				`+ 7 "" TOTAL`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, r := range Diff([]byte(tt.old), []byte(tt.new)).Rows {
+				if r.Kind != RowEqual {
+					got = append(got, rowString(r))
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("changed rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
+			}
+		})
 	}
 }
