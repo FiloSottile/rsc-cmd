@@ -2617,3 +2617,39 @@ func TestBehindSnapshotButton(t *testing.T) {
 		t.Errorf("the Snapshot button is still lit after a snapshot:\n%s", body)
 	}
 }
+
+func TestSplitMessage(t *testing.T) {
+	lines := func(n int) []string {
+		var l []string
+		for i := 1; i <= n; i++ {
+			l = append(l, fmt.Sprintf("line %d", i))
+		}
+		return l
+	}
+
+	short := strings.Join(lines(messageLines), "\n")
+	if head, rest, more := splitMessage(short + "\n"); head != short || rest != "" || more != 0 {
+		t.Errorf("short message split into %q, %q, %d", head, rest, more)
+	}
+
+	// The blank line that separates two paragraphs falls right after the
+	// fold, and then right before it.
+	for _, blank := range []int{messageLines, messageLines - 1} {
+		l := lines(messageLines + 3)
+		l[blank] = ""
+		msg := strings.Join(l, "\n")
+		head, rest, more := splitMessage(msg)
+		if head+"\n"+rest != msg {
+			t.Errorf("blank at %d: head and rest do not add up to the message: %q, %q", blank, head, rest)
+		}
+		if strings.HasSuffix(head, "\n") {
+			t.Errorf("blank at %d: head ends in a blank line: %q", blank, head)
+		}
+		if !strings.HasPrefix(rest, "\n") {
+			t.Errorf("blank at %d: rest does not start with the blank line: %q", blank, rest)
+		}
+		if want := strings.Count(rest, "\n") + 1; more != want {
+			t.Errorf("blank at %d: more = %d, want %d", blank, more, want)
+		}
+	}
+}

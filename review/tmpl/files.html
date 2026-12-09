@@ -31,7 +31,11 @@
       {{if .MessageRest}}
       <details>
         <summary><span class="more">▾ {{.MoreLines}} more line{{if ne .MoreLines 1}}s{{end}}</span><span class="less">▴ Shorten</span></summary>
-        <pre>{{.MessageRest}}</pre>
+        {{/* The HTML parser drops a newline that directly follows the pre
+             tag. The newline here is the one it drops, so a blank line at
+             the start of MessageRest survives. */ -}}
+        <pre>
+{{.MessageRest}}</pre>
       </details>
       {{end}}
     </section>

@@ -673,15 +673,23 @@ const messageLines = 10
 
 // splitMessage divides a commit message into the part to show and the
 // part to fold away, and reports how many lines were folded.
+//
+// A blank line at the fold goes to rest. A browser draws no line for a
+// newline that ends a pre element, so the blank line would vanish from
+// the end of head.
 func splitMessage(msg string) (head, rest string, more int) {
 	msg = strings.TrimRight(msg, "\n")
 	lines := strings.Split(msg, "\n")
 	if len(lines) <= messageLines {
 		return msg, "", 0
 	}
-	return strings.Join(lines[:messageLines], "\n"),
-		strings.Join(lines[messageLines:], "\n"),
-		len(lines) - messageLines
+	n := messageLines
+	for n > 0 && lines[n-1] == "" {
+		n--
+	}
+	return strings.Join(lines[:n], "\n"),
+		strings.Join(lines[n:], "\n"),
+		len(lines) - n
 }
 
 // changeInfo gathers the counts shown beside a change in either list.
